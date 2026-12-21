@@ -10,6 +10,10 @@ jobs:
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    outputs:
+      expo_owner: ${{ steps.identity.outputs.owner }}
+      expo_slug: ${{ steps.identity.outputs.slug }}
+      project_id: ${{ steps.identity.outputs.project_id }}
     env:
       TNYX_APP_VARIANT: qa
     steps:
@@ -32,13 +36,21 @@ jobs:
       - run: node --test scripts/mobile/tests/*.test.mjs
       - run: python3 -I -B scripts/native/verify_apk_test.py
       - run: pnpm format:check
+      - name: Bind validated repository Expo variables
+        id: identity
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx'
+        env:
+          EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+          EXPO_SLUG: ${{ vars.EXPO_SLUG }}
+          EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+        run: node scripts/mobile/expo-identity.mjs emit
       - name: Prepare main Expo Go Projects card without publishing credentials
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx'
         env:
           TNYX_APP_VARIANT: preview
-          EXPO_OWNER: ${{ vars.EXPO_OWNER }}
-          EXPO_SLUG: ${{ vars.EXPO_SLUG }}
-          EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+          EXPO_OWNER: ${{ steps.identity.outputs.owner }}
+          EXPO_SLUG: ${{ steps.identity.outputs.slug }}
+          EAS_PROJECT_ID: ${{ steps.identity.outputs.project_id }}
         run: node scripts/mobile/main-card.mjs prepare "${{ runner.temp }}/main-card"
       - name: Upload prepared main Expo Go card artifact
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx'
@@ -57,14 +69,14 @@ jobs:
     timeout-minutes: 15
     environment: eas-preview-trusted
     concurrency:
-      group: tnyx-expo-go-main
+      group: tnyx-expo-publication
       cancel-in-progress: false
     env:
       EXPO_NO_TELEMETRY: '1'
       EXPO_NO_DOTENV: '1'
-      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
-      EXPO_SLUG: ${{ vars.EXPO_SLUG }}
-      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+      EXPO_OWNER: ${{ needs.check.outputs.expo_owner }}
+      EXPO_SLUG: ${{ needs.check.outputs.expo_slug }}
+      EAS_PROJECT_ID: ${{ needs.check.outputs.project_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:

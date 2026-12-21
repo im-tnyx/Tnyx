@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync, spawnSync } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
+import { createHash, randomUUID } from 'node:crypto';
 import {
   appendFileSync,
   existsSync,
@@ -13,13 +13,13 @@ import {
 import { createRequire } from 'node:module';
 import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { cleanEnvironment, mobile, repository, root } from './common.mjs';
 import {
-  cleanEnvironment,
-  mobile,
-  projectEnvironment,
-  repository,
-  root,
-} from './common.mjs';
+  requireHostedProject,
+  requirePreviewConfig,
+  requireRuntimeProject,
+} from './expo-identity.mjs';
+import { requireCardChannelIsolation } from './publication-coordination.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -43,7 +43,10 @@ export function verifyMainSource(
       }),
     ).trim();
   const head = git('rev-parse', 'HEAD');
-  if (!sha.test(head) || (expectedHead !== undefined && expectedHead !== head)) {
+  if (
+    !sha.test(head) ||
+    (expectedHead !== undefined && expectedHead !== head)
+  ) {
     throw Error('Main card checkout does not match the selected commit.');
   }
   if (
@@ -122,12 +125,54 @@ export function verifyOtaBundle(dir, platform = 'all') {
           path &&
           !isAbsolute(path) &&
           !path.includes('\\') &&
-          path.split('/').every((part) => part && part !== '.' && part !== '..'),
+          path
+            .split('/')
+            .every((part) => part && part !== '.' && part !== '..'),
         'Unsafe OTA metadata path',
       );
       assert(lstatSync(join(dir, path)).isFile(), 'Missing OTA asset');
     }
   }
+}
+
+function preparedCardFiles(dir) {
+  const metadata = JSON.parse(readFileSync(join(dir, 'metadata.json'), 'utf8'));
+  const expected = new Set(['metadata.json']);
+  for (const platform of ['android', 'ios']) {
+    const item = metadata.fileMetadata?.[platform];
+    for (const path of [
+      item?.bundle,
+      ...(item?.assets ?? []).map((asset) => asset.path),
+    ]) {
+      if (typeof path !== 'string') throw Error('Invalid main-card asset.');
+      expected.add(path);
+    }
+  }
+  const files = [];
+  const visit = (relative) => {
+    const path = join(dir, relative);
+    const stat = lstatSync(path);
+    if (stat.isSymbolicLink())
+      throw Error('Main-card artifact contains a symlink.');
+    if (stat.isDirectory()) {
+      for (const name of readdirSync(path))
+        visit(relative ? `${relative}/${name}` : name);
+    } else if (stat.isFile() && relative !== 'source.json') {
+      if (!expected.has(relative))
+        throw Error('Main-card artifact contains an unexpected file.');
+      files.push({
+        path: relative,
+        sha256: createHash('sha256').update(readFileSync(path)).digest('hex'),
+      });
+    } else if (!stat.isFile()) {
+      throw Error('Main-card artifact contains a nonregular file.');
+    }
+  };
+  visit('');
+  files.sort((a, b) => (a.path < b.path ? -1 : a.path > b.path ? 1 : 0));
+  if (files.length !== expected.size)
+    throw Error('Main-card artifact is incomplete.');
+  return files;
 }
 
 export function selectCardBranch(
@@ -147,11 +192,12 @@ export function selectCardBranch(
     throw Error('Invalid Expo Go platform.');
   }
   if (cardBranch.test(branches[0]?.name ?? '')) return branches[0].name;
-  if (platform !== 'all') {
+  if (branches.length !== 0) {
     throw Error(
-      'Projects card needs a new first branch with --platform all.',
+      'Expo branch ordering is unverified; cannot put a new Projects card ahead of an existing branch.',
     );
   }
+  if (platform !== 'all') throw Error('Projects card needs --platform all.');
   const branch = fresh();
   if (!cardBranch.test(branch) || branches.some((b) => b.name === branch)) {
     throw Error('Unable to choose a fresh Expo Go preview branch.');
@@ -159,13 +205,7 @@ export function selectCardBranch(
   return branch;
 }
 
-export function verifyCardLaunch(
-  branches,
-  branch,
-  platform,
-  sdkVersion,
-  head,
-) {
+export function verifyCardLaunch(branches, branch, platform, sdkVersion, head) {
   if (
     !Array.isArray(branches) ||
     !cardBranch.test(branch) ||
@@ -189,9 +229,7 @@ export function verifyCardLaunch(
         (update.gitCommitHash !== head ||
           update.isGitWorkingTreeDirty !== false))
     ) {
-      throw Error(
-        `First branch lacks a compatible ${target} Expo Go update.`,
-      );
+      throw Error(`First branch lacks a compatible ${target} Expo Go update.`);
     }
     return {
       platform: target,
@@ -218,20 +256,7 @@ function readExpoPublicConfig(project, execute = execFileSync) {
       timeout: 30_000,
     }),
   );
-  if (
-    config.owner !== project.EXPO_OWNER ||
-    config.slug !== project.EXPO_SLUG ||
-    config.extra?.eas?.projectId !== project.EAS_PROJECT_ID ||
-    config.updates?.url !== `https://u.expo.dev/${project.EAS_PROJECT_ID}` ||
-    config.runtimeVersion?.policy !== 'sdkVersion' ||
-    !config.sdkVersion ||
-    config.ios?.runtimeVersion ||
-    config.android?.runtimeVersion
-  ) {
-    throw Error(
-      'Expo Go preview identity or SDK runtime configuration differs from repository variables.',
-    );
-  }
+  requirePreviewConfig(config, project);
   return { cli, config, env };
 }
 
@@ -239,7 +264,7 @@ export function recordPreparedCard(
   dir,
   head,
   sdkVersion,
-  projectId,
+  project,
   execute = execFileSync,
 ) {
   const actual = String(
@@ -261,39 +286,50 @@ export function recordPreparedCard(
     actual !== head ||
     dirty ||
     !/^\d+\.\d+\.\d+$/.test(sdkVersion) ||
-    !uuid.test(projectId)
+    !uuid.test(project?.EAS_PROJECT_ID ?? '')
   ) {
     throw Error('Prepared card source, SDK or project ID is invalid.');
   }
   verifyOtaBundle(dir, 'all');
+  const files = preparedCardFiles(dir);
   writeFileSync(
     join(dir, 'source.json'),
     JSON.stringify({
       head,
       sdkVersion,
       runtimeVersion: `exposdk:${sdkVersion}`,
-      projectId,
+      projectId: project.EAS_PROJECT_ID,
+      owner: project.EXPO_OWNER,
+      slug: project.EXPO_SLUG,
+      files,
     }) + '\n',
   );
 }
 
-export function requirePreparedCard(dir, head, sdkVersion, projectId) {
+export function requirePreparedCard(dir, head, sdkVersion, project) {
   verifyOtaBundle(dir, 'all');
   const source = JSON.parse(readFileSync(join(dir, 'source.json'), 'utf8'));
   if (
     source.head !== head ||
     source.sdkVersion !== sdkVersion ||
-    source.projectId !== projectId ||
+    source.projectId !== project.EAS_PROJECT_ID ||
+    source.owner !== project.EXPO_OWNER ||
+    source.slug !== project.EXPO_SLUG ||
     source.runtimeVersion !== `exposdk:${sdkVersion}`
   ) {
     throw Error(
       'Prepared card artifact differs from the selected main source or SDK.',
     );
   }
+  assert.deepEqual(
+    source.files,
+    preparedCardFiles(dir),
+    'Prepared main-card artifact hashes changed.',
+  );
 }
 
 export function prepareMainCard(outputDir, { execute = execFileSync } = {}) {
-  const project = projectEnvironment();
+  const project = requireRuntimeProject();
   const { cli, config, env } = readExpoPublicConfig(project, execute);
   const head = String(
     execute('git', ['rev-parse', 'HEAD'], {
@@ -318,17 +354,11 @@ export function prepareMainCard(outputDir, { execute = execFileSync } = {}) {
     ],
     { cwd: mobile, env, stdio: 'inherit', timeout: 900_000 },
   );
-  recordPreparedCard(
-    outputDir,
-    head,
-    config.sdkVersion,
-    project.EAS_PROJECT_ID,
-    execute,
-  );
+  recordPreparedCard(outputDir, head, config.sdkVersion, project, execute);
   return { head, sdkVersion: config.sdkVersion };
 }
 
-export function publishMainCard(
+export async function publishMainCard(
   inputDir,
   expectedHead,
   {
@@ -338,12 +368,16 @@ export function publishMainCard(
     freshBranch,
     verifySource = verifyMainSource,
     readConfig = readExpoPublicConfig,
+    verifyProject = requireHostedProject,
+    token = process.env.EXPO_TOKEN,
   } = {},
 ) {
-  const project = projectEnvironment();
+  const project = requireRuntimeProject();
   const head = verifySource(expectedHead, execute, process.env);
   const { config } = readConfig(project, execute);
-  requirePreparedCard(inputDir, head, config.sdkVersion, project.EAS_PROJECT_ID);
+  requirePreparedCard(inputDir, head, config.sdkVersion, project);
+  if (!token) throw Error('Expo token unavailable in trusted publisher.');
+  await verifyProject(project, token);
   const eas = join(root, '.github/preview-eas-cli/node_modules/.bin/eas');
   if (!cliExists(eas)) {
     throw Error(
@@ -353,7 +387,7 @@ export function publishMainCard(
   const easEnv = cleanEnvironment({
     ...project,
     TNYX_APP_VARIANT: 'preview',
-    ...(process.env.EXPO_TOKEN ? { EXPO_TOKEN: process.env.EXPO_TOKEN } : {}),
+    EXPO_TOKEN: token,
   });
   const list = () => {
     try {
@@ -376,8 +410,43 @@ export function publishMainCard(
       );
     }
   };
+  const listChannels = () => {
+    const channels = [];
+    for (let offset = 0; offset < 10_000; offset += 25) {
+      const raw = JSON.parse(
+        execute(
+          eas,
+          [
+            'channel:list',
+            '--limit',
+            '25',
+            '--offset',
+            String(offset),
+            '--json',
+            '--non-interactive',
+          ],
+          {
+            cwd: mobile,
+            env: easEnv,
+            encoding: 'utf8',
+            timeout: 60_000,
+            stdio: ['ignore', 'pipe', 'pipe'],
+          },
+        ),
+      );
+      if (!Array.isArray(raw?.currentPage))
+        throw Error('Invalid Expo channel inventory.');
+      channels.push(...raw.currentPage);
+      if (raw.currentPage.length < 25) return channels;
+    }
+    throw Error('Expo channel inventory exceeds bounded inspection.');
+  };
   const before = list();
   const branch = selectCardBranch(before, 'all', freshBranch);
+  const existing = before.find((item) => item.name === branch);
+  if (existing && typeof existing.id !== 'string')
+    throw Error('Main-card branch identity is missing.');
+  requireCardChannelIsolation(listChannels(), branch, existing?.id);
   let currentUpdates;
   try {
     currentUpdates = verifyCardLaunch(
@@ -418,13 +487,19 @@ export function publishMainCard(
       `Publication failed or was partial. Inspect ${branch} before retrying.`,
     );
   }
-  const updates = verifyCardLaunch(
-    list(),
-    branch,
-    'all',
-    config.sdkVersion,
-    head,
-  );
+  let updates;
+  try {
+    const after = list();
+    updates = verifyCardLaunch(after, branch, 'all', config.sdkVersion, head);
+    if (typeof after[0]?.id !== 'string')
+      throw Error('Main-card branch identity is missing.');
+    requireCardChannelIsolation(listChannels(), branch, after[0].id);
+    await verifyProject(project, token);
+  } catch {
+    throw Error(
+      `Main-card publication outcome is not fully verified. Inspect ${branch} before any retry.`,
+    );
+  }
   verifySource(head, execute, process.env);
   return { head, branch, updates, unchanged: false };
 }
@@ -491,7 +566,7 @@ if (
       }
     } else if (command === 'publish') {
       assert(targetDir, 'Missing input directory');
-      const summary = publishMainCard(targetDir, process.env.GITHUB_SHA);
+      const summary = await publishMainCard(targetDir, process.env.GITHUB_SHA);
       const markdown = formatMainCardSummary(summary);
       if (process.env.GITHUB_STEP_SUMMARY)
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
