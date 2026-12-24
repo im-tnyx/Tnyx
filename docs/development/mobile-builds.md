@@ -78,7 +78,7 @@ For persistent signing, the `mobile-signing` Environment needs `MOBILE_SIGNING_E
 
 The verifier checks the APK's signature/certificate, package/debug flag, disabled backup/OTA, absent Metro local-network permission, development bundle, both `arm64-v8a` and `x86_64`, every native library's ELF architecture and 16 KiB LOAD alignment, and ZIP page alignment. The artifact ZIP includes `TNYX-debug.apk`, `SHA256SUMS`, and `build-info.json`. Verify `sha256sum --check SHA256SUMS` after extracting. Final artifacts request seven-day retention; persistent signing inputs request one day. Failed signing leaves an intermediate explicitly labeled as input only.
 
-Fresh ephemeral keys cannot upgrade an installation signed by a previous run. Persistent upgrades require the same verified certificate. Do not automatically uninstall the app or clear its data. Physical Android startup, offline restart, UI/fonts/accessibility, and real install/upgrade behavior need device acceptance. No APK success is claimed before an actual hosted build passes.
+Fresh ephemeral keys cannot upgrade an installation signed by a previous run. Persistent upgrades require the same verified certificate. Do not automatically uninstall the app or clear its data. Physical Android startup, offline restart, UI/fonts/accessibility, and real install/upgrade behavior need device acceptance. For the hosted workflow, no APK success is claimed before an actual hosted build passes (see [Local native proof](#local-native-proof) for the separate local proof boundary).
 
 ## Validation and delivery gates
 
@@ -97,3 +97,28 @@ The Expo Go **Projects card** is separate from Codespaces Live and native QA APK
 5. Separately authorize a Live/Stop test on the dedicated Codespace and an ephemeral Android QA build. Inspect runner logs/QR, verify shutdown after Stop, then verify APK hashes and real-device startup. Persistent signing requires its own configured protected Environment.
 
 Do not dispatch these operations from the unmerged PR or change refs/protections to force activation. No actual Live launch, Expo publication or native build is claimed by local synthetic tests.
+
+## Local native proof
+
+The local implementation uses `scripts/native/isolated-qa.py` (with host-side resource lifecycle tracking in `scripts/native/docker_lifecycle.py`) and requires Docker with Linux amd64 containers, BuildKit, 14 GiB available build memory and sufficient image/cache storage. The CLI accepts an exact source SHA and dedicated cache, work and output directories outside the repository. Before invocation, run the [mandatory exact-PR baseline and 13-path manifest preflight](../../.ai/tasks/active/pr3-native-toolchain.md#mandatory-preflight-reference); `isolated-qa.py` itself validates `HEAD`, origin and regular blobs, not the outer 13-path digest.
+
+```sh
+python -I -B scripts/native/isolated-qa.py \
+  --source-sha d2d31365bc97a2cb51c166f6cdf2d0927de32820 \
+  --cache ../native-toolchain-cache \
+  --work ../native-qa \
+  --output ../../outputs/native-qa \
+  --accept-android-sdk-license
+```
+
+Acquire precisely the archives and catalog named by `scripts/native/toolchain/archives.json` and verify their committed SHA256 values. Android SDK, NDK, command-line tools, CMake and `repository2-3.xml` come from `https://dl.google.com/android/repository/`. The catalog supplies original package revisions, checksums and required license references. Gradle 9.4.1 comes from `https://downloads.gradle.org/distributions/`. Its wrapper JAR comes from Gradle commit `2d6327017519d23b96af35865dc997fcb544fb40`. pnpm 10.34.10 comes from its npm registry tarball, with registry SHA512 integrity checked during initial acquisition. The committed SHA256 inventory is the replay anchor.
+
+`--accept-android-sdk-license` requires the Owner to have accepted the Android SDK License Agreement. The Owner explicitly authorized this local task's acceptance. Image preparation imports the required packages' local metadata and the `android-sdk-license` acceptance from the pinned official catalog. It rejects additional license IDs. No host license store is mounted. The build then sees a fully prepared read-only SDK. Review the [Android SDK License Agreement](https://developer.android.com/studio/terms) before using the flag in another environment.
+
+The Dockerfile pins official Node 24.22.3 and Temurin JDK 17.0.18+8 Linux amd64 manifests. Archives pin pnpm 10.34.10, Android platform 37.0 revision 2, build-tools 37.0.0/36.0.0, NDK 27.1.12297006, CMake 3.22.1, command-line tools build 15859902 and Gradle 9.4.1. The image installation runs without network access. Its context contains only the explicit trusted scripts and reviewed archives. The host's package caches and credentials are excluded.
+
+Each execution records image build metadata, a bounded build log, the admitted source archive and the inspected container policy in its work directory. Its output directory records `lifecycle.json` (execution-scoped resource ownership, cleanup attempts and interruption/journal state), a host-generated `provenance.json`, and on receipt publication failure a separate `receipt-failure.json`. A successful output directory also contains the signed QA APK and `SHA256SUMS`. The receipt binds the source tree/SHA, lock digest, execution image ID (`toolchainImageId == toolchainManifestDigest` under Docker `--load`), execution identity, unsigned and signed APK digests, ephemeral certificate and independent inspection. Note that image context preparation normalizes `\r\n` to `\n`, so LF script hashes in provenance receipts can differ from raw CRLF Windows working-tree hashes (for example, `scripts/native/verify-apk.py`). Failure receipts preserve the observed error. Inspect the actual receipt before claiming a successful build. No automatic retry or publication is performed.
+
+The follow-up `docker_lifecycle.py` integration, fault-injection tests (`docker_lifecycle_test.py`) and opt-in live Docker harness (`live_lifecycle_test.py`) are tracked in [PR3-NATIVE-LIFECYCLE-01](../../.ai/tasks/active/pr3-native-lifecycle.md). The earlier verified local APK (`25ae67dc...`) belongs to the pre-lifecycle `isolated-qa.py` snapshot (`c38220f1...`); live lifecycle acceptance and an end-to-end rebuild with the updated controller remain pending.
+
+The verifier defines native executable locations as `lib/{arm64-v8a,x86_64}/lib*.so` and managed executable entries as `classes.dex`, `classes2.dex` and subsequent DEX files. It rejects ELF/DEX/shebang payloads outside this inventory and additional `.so`, `.dex`, `.exe`, `.dll`, `.jar` or `.apk` paths. This is structural inspection of the defined QA contract. It does not prove semantic application safety or replace Android device startup, install/upgrade and 16 KiB page-size acceptance.

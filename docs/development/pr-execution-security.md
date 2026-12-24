@@ -1,6 +1,6 @@
 # PR execution security contract (local proof)
 
-Status: **proposed; synthetic Android isolation probe only**. This document does not authorize a PR build workflow or claim an Android APK has been built.
+Status: **local real Android proof verified on snapshot `PR3-NATIVE-TOOLCHAIN-01`; follow-up lifecycle controller (`PR3-NATIVE-LIFECYCLE-01`) pending live/end-to-end acceptance**. Hosted workflow integration and acceptance remain pending. The active briefs record exact build, verification and reconciliation evidence.
 
 ## Shared boundary
 
@@ -9,14 +9,26 @@ Trusted admission must bind repository ID, PR number, exact head/base, run and a
 | Capability | Boundary required | Current status |
 |---|---|---|
 | OTA export | Short-lived, credential-free source execution; trusted post-exit capture | Local candidate implementation; hosted acceptance pending |
-| Android QA build | Short-lived native toolchain sandbox, bounded output, trusted APK capture and signing separation | Synthetic container probe only; no APK build |
+| Android QA build | Short-lived native toolchain sandbox, bounded output, trusted APK capture and signing separation | Real dual-ABI APK built and independently inspected on snapshot `c38220f1...`; follow-up `docker_lifecycle` controller offline-checked only. Live/end-to-end/hosted acceptance pending. |
 | Codespace Metro | Long-running process/session isolation, credential-free transport, generation-bound control | Blocked pending separate proof |
 | EAS Cloud Build | Authenticated submission independent from PR-controlled config and archive generation | Blocked at pinned CLI boundary |
 
 ## Android probe and its limits
+
+This section preserves the original synthetic probe's historical evidence and limits. The local native implementation and its actual result are recorded below and in the active brief.
 
 `python3 -I -B scripts/native/isolation-proof.py` runs a pinned Node image with non-root UID, no network, read-only root/source, dropped capabilities, no-new-privileges, and CPU/memory/PID limits. The untrusted container uses a 2 MiB tmpfs-backed output volume and disabled Docker logging. A trusted, credential-free keeper maintains that volume mount while the untrusted container exits and is removed; a separate read-only inspector then rejects unexpected names, symlinks or oversized synthetic files before transfer. A synthetic host sentinel and Docker socket are not mounted. The result includes a host-generated synthetic receipt with placeholder identities. The fixture's `report.json` is untrusted observation data, not authorization evidence. These checks establish only the observed local fixture properties.
 
 The tmpfs volume quota was observed on the local rootless Docker engine; its portability to GitHub runners is unverified. Source checkout and lock digest are represented by synthetic values rather than independently verified Git objects. Background-process and timeout adversarial cases remain untested. No Android SDK/NDK image, native compilation, APK verification, signing or GitHub-hosted runner test was completed. Neither a content hash nor a receipt proves semantic application safety or a reproducible build.
 
 Before workflow integration, independently review a digest-pinned Android toolchain image and enforce disk/log/time bounds. Verify checkout and lock digest from trusted Git data. Build with PR execution isolated, terminate it, inspect captured APK bytes using hardened trusted capture, then generate a receipt tied to the actual run and artifact. Persistent-test signing remains main-only in a separate protected job; its key is never mounted into untrusted execution. Native verifier, signature, 16 KiB alignment and physical-device acceptance are separate gates.
+
+## Local native implementation
+
+The local candidate runner is `scripts/native/isolated-qa.py`, with host-side execution-scoped ownership and bounded teardown in `scripts/native/docker_lifecycle.py`. The verified pre-lifecycle APK snapshot belongs to [PR3-NATIVE-TOOLCHAIN-01](../../.ai/tasks/active/pr3-native-toolchain.md); follow-up lifecycle wiring, `inspector` capture fix and pending live/end-to-end checks belong to [PR3-NATIVE-LIFECYCLE-01](../../.ai/tasks/active/pr3-native-lifecycle.md). The preceding synthetic probe remains its own historical evidence.
+
+The runner constructs its source archive from raw committed Git blobs, verifies the lock digest and executes that archive in a non-root container with a read-only root and input, a 10 GiB disposable workspace and a 512 MiB output volume. The builder has no published ports, external route, host credentials, signing keys, Docker socket or Actions command files. Its isolated Docker network reaches a separate CONNECT proxy that accepts only public HTTPS addresses for the enumerated npm, Google Maven, Maven Central and Gradle plugin origins. TLS and lockfile integrity remain required. This transport limits reachable origins while retaining network dependency acquisition. It does not establish hermetic or reproducible builds.
+
+After the build exits, the trusted host removes its container and dependency proxy before capture. A separate read-only inspector checks the output inventory, regular-file type, link count, size and APK signature bytes before transferring the unsigned APK. The ephemeral key is then generated in a trusted signer's tmpfs, after source execution has ended. The signer receives only the captured APK. Another network-disabled container validates the resulting signature against the signer's certificate, app/OTA contract, DEX/native inventory, ZIP alignment and ELF LOAD alignment/congruence. The host independently hashes the final bytes and writes the provenance receipt.
+
+The local image is built from immutable Node/JDK Linux amd64 manifests and SHA256-pinned official tool archives. Its local image ID (`toolchainImageId == toolchainManifestDigest` under Docker `--load`) and trusted LF-normalized script hashes are recorded in the receipt. Archive acquisition provenance and local invocation are recorded in the [build guide](mobile-builds.md#local-native-proof). Docker Desktop, its Linux kernel, official image publishers, package registries and trusted parsing tools remain part of the local trust boundary. Static inspection, offline fault-injection tests and local containment do not demonstrate live daemon lifecycle, physical-device or hosted-runner acceptance.

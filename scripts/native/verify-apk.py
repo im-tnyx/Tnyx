@@ -4,6 +4,7 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import struct
 import subprocess
 import sys
@@ -20,9 +21,15 @@ def elf_loads(data):
         raise ValueError('Invalid ELF program table')
     loads = []
     for i in range(count):
-        kind, _, off, _, _, length, _, alignment = struct.unpack_from('<IIQQQQQQ', data, offset + i * size)
+        kind, _, off, address, _, length, memory, alignment = struct.unpack_from(
+            '<IIQQQQQQ', data, offset + i * size
+        )
         if kind == 1:
-            if alignment < 16384 or alignment & (alignment - 1) or off + length > len(data):
+            if (
+                alignment < 16384 or alignment & (alignment - 1)
+                or off + length > len(data) or length > memory
+                or off % alignment != address % alignment
+            ):
                 raise ValueError('ELF LOAD alignment is below 16 KiB or invalid')
             loads.append(alignment)
     if not loads:
@@ -35,14 +42,40 @@ def inspect_archive(apk):
         names = archive.namelist()
         if len(names) != len(set(names)) or len(names) > 100000:
             raise ValueError('Duplicate or excessive ZIP entries')
-        if any(x.startswith('/') or '..' in x.split('/') or '\\' in x for x in names):
+        if any(
+            any(part in {'', '.', '..'} for part in x.rstrip('/').split('/'))
+            or '\\' in x or any(ord(char) < 32 for char in x)
+            for x in names
+        ):
             raise ValueError('Invalid archive path')
         if sum(x.file_size for x in archive.infolist()) > 2 * 1024**3:
             raise ValueError('Archive exceeds inspection limit')
         bundle = archive.read('assets/index.android.bundle')
         if not re.search(rb'\b__DEV__\s*=\s*true\b', bundle[:4096]) or re.search(rb'\b__DEV__\s*=\s*false\b', bundle[:4096]):
             raise ValueError('Expected embedded development bundle')
-        libraries = [x for x in names if x.startswith('lib/') and x.endswith('.so')]
+        libraries = []
+        dex_files = []
+        for entry in archive.infolist():
+            kind = stat.S_IFMT(entry.external_attr >> 16) if entry.create_system == 3 else 0
+            if kind not in (0, stat.S_IFDIR if entry.is_dir() else stat.S_IFREG):
+                raise ValueError('Unexpected APK entry file type')
+            if entry.is_dir():
+                continue
+            with archive.open(entry) as stream:
+                prefix = stream.read(8)
+            name = entry.filename
+            if re.fullmatch(r'lib/(?:arm64-v8a|x86_64)/lib[A-Za-z0-9_.+-]+\.so', name):
+                libraries.append(name)
+            elif re.fullmatch(r'classes(?:[2-9]|[1-9][0-9]+)?\.dex', name):
+                if not re.fullmatch(rb'dex\n[0-9]{3}\x00', prefix):
+                    raise ValueError('Invalid DEX entry')
+                dex_files.append(name)
+            elif (
+                prefix.startswith((b'\x7fELF', b'dex\n', b'cdex', b'#!'))
+                or name.startswith('lib/')
+                or name.lower().endswith(('.so', '.dex', '.exe', '.dll', '.jar', '.apk'))
+            ):
+                raise ValueError('Executable content outside the QA APK inventory')
         if not libraries or {x.split('/')[1] for x in libraries} != {'arm64-v8a', 'x86_64'}:
             raise ValueError('Expected exactly two 64-bit ABIs')
         for abi in ('arm64-v8a', 'x86_64'):
@@ -54,7 +87,25 @@ def inspect_archive(apk):
             machine = struct.unpack_from('<H', data, 18)[0]
             if machine != (183 if name.split('/')[1] == 'arm64-v8a' else 62):
                 raise ValueError('ELF architecture mismatch')
-        return {'nativeLibraries': len(libraries), 'bundleSha256': hashlib.sha256(bundle).hexdigest()}
+        return {
+            'nativeLibraries': len(libraries),
+            'nativeLibraryPaths': sorted(libraries),
+            'dexFiles': sorted(dex_files),
+            'bundleSha256': hashlib.sha256(bundle).hexdigest(),
+        }
+
+
+def signing_certificate(report):
+    certs = set(re.findall(
+        r'^(?:Signer #\d+|V\d+(?:\.\d+)* Signer:) certificate SHA-256 digest: ([a-f0-9]{64})$',
+        report, re.M,
+    ))
+    if (
+        len(certs) != 1 or not re.search(r'^Number of signers: 1$', report, re.M)
+        or not re.search(r'^Verified using v[23] scheme .*: true$', report, re.M)
+    ):
+        raise ValueError('One modern APK signer required')
+    return next(iter(certs))
 
 
 def verify(apk):
@@ -63,11 +114,9 @@ def verify(apk):
         return subprocess.check_output([str(tools / name), *map(str, args)], text=True, stderr=subprocess.STDOUT)
     tool('zipalign', '-c', '-P', '16', '-v', '4', apk)
     report = tool('apksigner', 'verify', '--verbose', '--print-certs', apk)
-    certs = re.findall(r'^Signer #\d+ certificate SHA-256 digest: ([a-f0-9]{64})$', report, re.M)
-    if len(certs) != 1 or not re.search(r'^Verified using v[23] scheme .*: true$', report, re.M):
-        raise ValueError('One modern APK signer required')
+    cert = signing_certificate(report)
     expected = os.environ.get('ANDROID_CERT_SHA256')
-    if expected and certs[0] != expected:
+    if expected and cert != expected:
         raise ValueError('Signing certificate mismatch')
     badging = tool('aapt', 'dump', 'badging', apk)
     if not re.search(r"^package: name='dev.tnyx.preview' ", badging, re.M) or 'application-debuggable' not in badging:
@@ -77,14 +126,21 @@ def verify(apk):
     manifest = ET.fromstring(xml)
     android = '{http://schemas.android.com/apk/res/android}'
     application = manifest.find('application')
-    if application is None or application.get(android + 'allowBackup') != 'false':
+    if manifest.get('package') != 'dev.tnyx.preview':
+        raise ValueError('QA manifest package mismatch')
+    if application is None or application.get(android + 'debuggable') != 'true':
+        raise ValueError('QA manifest must be debuggable')
+    if application.get(android + 'allowBackup') != 'false':
         raise ValueError('QA backup must be disabled')
     if any(x.get(android + 'name') == 'android.permission.ACCESS_LOCAL_NETWORK' for x in manifest.findall('uses-permission')):
         raise ValueError('Standalone QA must not request Metro local network access')
     metadata = {x.get(android + 'name'): x.get(android + 'value') for x in application.findall('meta-data')}
     if metadata.get('expo.modules.updates.ENABLED') != 'false':
         raise ValueError('QA OTA updates must be disabled')
-    return {**inspect_archive(apk), 'certificateSha256': certs[0], 'apkSha256': hashlib.sha256(apk.read_bytes()).hexdigest(),
+    archive = inspect_archive(apk)
+    if 'classes.dex' not in archive['dexFiles']:
+        raise ValueError('Primary Android DEX missing')
+    return {**archive, 'certificateSha256': cert, 'apkSha256': hashlib.sha256(apk.read_bytes()).hexdigest(),
             'applicationId': 'dev.tnyx.preview', 'sourceSha': os.environ.get('QA_SOURCE_SHA') or os.environ['GITHUB_SHA'],
             'source': os.environ.get('QA_SOURCE', 'main'), 'prNumber': os.environ.get('QA_PR_NUMBER', ''),
             'signing': os.environ.get('QA_SIGNING', 'ephemeral'), 'deviceAccepted': False}

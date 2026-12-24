@@ -52,7 +52,10 @@ export function pinWrapper(text) {
   return text.trimEnd() + '\ndistributionSha256Sum=' + checksum + '\n';
 }
 
-export async function prepare(targetRoot = process.argv[2] || process.env.QA_TARGET_ROOT) {
+export async function prepare(
+  targetRoot = process.argv[2] || process.env.QA_TARGET_ROOT,
+  { wrapperJarPath } = {},
+) {
   const mobileDir = targetRoot ? resolve(targetRoot, 'apps/mobile') : mobile;
   if (!existsSync(join(mobileDir, 'package.json')))
     throw new Error('Target apps/mobile/package.json missing');
@@ -130,15 +133,17 @@ export async function prepare(targetRoot = process.argv[2] || process.env.QA_TAR
   const wrapper = join(android, 'gradle/wrapper/gradle-wrapper.properties');
   writeFileSync(wrapper, pinWrapper(readFileSync(wrapper, 'utf8')));
   // SDK 58 ships an older wrapper JAR. Use the checksum-pinned official 9.4.1 JAR.
-  const response = await fetch(
-    'https://raw.githubusercontent.com/gradle/gradle/2d6327017519d23b96af35865dc997fcb544fb40/gradle/wrapper/gradle-wrapper.jar',
-    {
-      redirect: 'error',
-      signal: AbortSignal.timeout(30_000),
-    },
-  );
-  if (!response.ok) throw new Error('Gradle wrapper download failed');
-  const jar = Buffer.from(await response.arrayBuffer());
+  let jar;
+  if (wrapperJarPath) {
+    jar = readFileSync(wrapperJarPath);
+  } else {
+    const response = await fetch(
+      'https://raw.githubusercontent.com/gradle/gradle/2d6327017519d23b96af35865dc997fcb544fb40/gradle/wrapper/gradle-wrapper.jar',
+      { redirect: 'error', signal: AbortSignal.timeout(30_000) },
+    );
+    if (!response.ok) throw new Error('Gradle wrapper download failed');
+    jar = Buffer.from(await response.arrayBuffer());
+  }
   if (
     jar.length !== 48966 ||
     createHash('sha256').update(jar).digest('hex') !==
