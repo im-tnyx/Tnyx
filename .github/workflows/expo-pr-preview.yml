@@ -1,4 +1,4 @@
-name: Codespaces Live
+name: TNYX EXPO PREVIEW
 on:
   workflow_dispatch:
     inputs:
@@ -8,6 +8,14 @@ on:
         options: [codespaces_live, codespaces_stop]
         default: codespaces_live
         required: true
+      pr:
+        description: Explicit PR number for Live (unused for Stop)
+        type: string
+        required: false
+      head:
+        description: Exact reviewed PR head for Live (unused for Stop)
+        type: string
+        required: false
 permissions:
   contents: read
 concurrency:
@@ -15,34 +23,17 @@ concurrency:
   cancel-in-progress: false
 jobs:
   wake:
-    if: github.ref == 'refs/heads/main' && github.actor == 'im-tnyx' && inputs.operation == 'codespaces_live'
-    environment: codespaces-trusted
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && inputs.operation == 'codespaces_live'
+    permissions: {}
     runs-on: ubuntu-24.04
-    timeout-minutes: 15
+    timeout-minutes: 1
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: ${{ github.sha }}
-          persist-credentials: false
-      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
-        with:
-          node-version: '24.22.3'
-          package-manager-cache: false
-      - name: Authorize main with read-only workflow token
-        env:
-          GH_TOKEN: ${{ github.token }}
-        run: node scripts/mobile/authorize.mjs
-      - name: Wake dedicated Codespace and request Expo runner
-        env:
-          GH_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
-          TANIX_PREVIEW_CODESPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
-          TANIX_PREVIEW_CODESPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
-          EXPO_OWNER: ${{ vars.EXPO_OWNER }}
-          EXPO_SLUG: ${{ vars.EXPO_SLUG }}
-          EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
-        run: node scripts/codespaces/wake-preview.mjs
+      - name: Block Live until protected controller and hosted acceptance
+        run: |
+          echo "::error::Live disabled pending independent supervision and exact-source authorization"
+          exit 1
   stop:
-    if: github.ref == 'refs/heads/main' && github.actor == 'im-tnyx' && inputs.operation == 'codespaces_stop'
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && inputs.operation == 'codespaces_stop'
     environment: codespaces-trusted
     runs-on: ubuntu-24.04
     timeout-minutes: 10
@@ -59,7 +50,14 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/mobile/authorize.mjs
-      - name: Stop dedicated Codespace preview runner
+      - name: Check dedicated target before accessing credentials
+        env:
+          SPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
+          SPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
+        run: |
+          test "$SPACE" = orange-guide-69j74gg74vjpf5r9v
+          test "$SPACE_ID" = 55382543
+      - name: Stop dedicated Codespace only (no Hybrid session attestation)
         env:
           GH_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
           PREVIEW_OPERATION: codespaces_stop

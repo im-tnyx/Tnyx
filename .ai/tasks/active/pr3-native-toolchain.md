@@ -28,9 +28,9 @@ Build a real Android QA APK from the exact admitted committed source (`d2d31365.
 - Acquire dependencies through a private per-execution network and CONNECT-only public-origin allowlist (including `repo.reactnative.dev`). TLS and lockfile integrity remain required; this does not prove reproducible builds or semantic source-to-binary equivalence.
 - Runtime bounds: 10 GiB tmpfs workspace, 512 MiB tmpfs output volume, 14 GiB RAM, 2 CPUs, 1,024 PIDs, 5,400 s timeout, final 256 KiB log retention. Raw Git blobs prevent host EOL conversion.
 
-## Mandatory preflight reference
+## Historical preflight reference
 
-Before invoking `isolated-qa.py`, verify exact `HEAD`, origin, and the 13-path published manifest (`6c996df6ce310fe26e817c9478b467e42f312fa2bb292a07184c112df8dfeeb7`) from `outputs/native-qa/published-manifest.json` using raw Git blobs (`git --no-optional-locks cat-file blob <head>:<path>` and SHA256 over sorted-key compact JSON). `isolated-qa.py` itself validates `HEAD`, origin and regular blobs, but does not verify the 13-path outer digest.
+The earlier snapshot verified `HEAD`, origin and the 13-path published manifest (`6c996df6ce310fe26e817c9478b467e42f312fa2bb292a07184c112df8dfeeb7`) from `outputs/native-qa/published-manifest.json` using raw Git blobs and SHA256 over sorted-key compact JSON. This applies only to `d2d31365...`. That checkpoint has been superseded by published `cf9d8c335e1f5df81d2fe1740e2f21b0093ef9d2`. Do not reset to the earlier checkpoint or reuse its manifest for current admission. Follow the [current acceptance brief](pr3-native-lifecycle-acceptance.md) and [build guide](../../../docs/development/mobile-builds.md#local-native-proof). The runner validates current `HEAD`, origin and regular blobs.
 
 ## Historical build progression and final snapshot result
 

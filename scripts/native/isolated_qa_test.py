@@ -4,6 +4,9 @@ import copy
 import importlib.util
 from pathlib import Path
 import hashlib
+import io
+import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
@@ -22,6 +25,13 @@ proxy = load('dependency_proxy', 'toolchain/dependency-proxy.py')
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_isolated_python_entrypoints(self):
+        for name in ('isolated-qa.py', 'live_lifecycle_test.py'):
+            result = subprocess.run([sys.executable, '-I', '-B',
+                                     str(Path(__file__).parent / name), '--help'],
+                                    capture_output=True, timeout=10)
+            self.assertEqual(result.returncode, 0, result.stderr.decode())
+
     def test_missing_owner_license_acceptance_stops_before_preparation(self):
         args = ['isolated-qa.py', '--source-sha', 'a' * 40,
                 '--cache', 'unused-cache', '--work', 'unused-work', '--output', 'unused-output']
@@ -49,6 +59,23 @@ class BoundaryTests(unittest.TestCase):
                 self.assertEqual(archive.extractfile('build.sh').read(), source)
                 self.assertEqual(archive.getmember('build.sh').mode, 0o755)
 
+    def test_source_admission_rejects_identity_and_unsupported_git_entries(self):
+        head = 'a' * 40
+        for mode, kind in ((b'120000', b'blob'), (b'160000', b'commit')):
+            def git(*args):
+                if args == ('rev-parse', 'HEAD'):
+                    return head.encode()
+                if args == ('remote', 'get-url', 'origin'):
+                    return b'https://github.com/im-tnyx/Tnyx.git'
+                return mode + b' ' + kind + b' ' + b'b' * 40 + b'\tunsafe\0'
+            with tempfile.TemporaryDirectory() as folder, patch.object(runner, 'git', side_effect=git):
+                with self.subTest(mode=mode), self.assertRaisesRegex(ValueError, 'regular Git blobs'):
+                    runner.source_snapshot(head, Path(folder) / 'source.tar')
+        for responses in ((b'b' * 40,),
+                          (head.encode(), b'https://github.com/unrelated/repository.git')):
+            with patch.object(runner, 'git', side_effect=responses), self.assertRaises(ValueError):
+                runner.source_snapshot(head, Path('unused.tar'))
+
     def test_dependency_destinations_require_public_catalog_origin(self):
         public = [(2, 1, 6, '', ('104.16.26.34', 443))]
         with patch.object(proxy.socket, 'getaddrinfo', return_value=public):
@@ -61,33 +88,93 @@ class BoundaryTests(unittest.TestCase):
             with self.assertRaises(ValueError):
                 proxy.dependency_address('registry.npmjs.org:443')
 
+    def test_proxy_rejects_methods_headers_and_mixed_private_dns(self):
+        class Request:
+            def __init__(self, payload):
+                self.payload = payload
+                self.response = b''
+            def settimeout(self, timeout):
+                pass
+            def makefile(self, mode):
+                return io.BytesIO(self.payload)
+            def sendall(self, data):
+                self.response += data
+        for payload in (b'GET / HTTP/1.1\r\n\r\n',
+                        b'CONNECT registry.npmjs.org:80 HTTP/1.1\r\n\r\n',
+                        b'CONNECT registry.npmjs.org:443 HTTP/1.1\r\n' + b'x' * 17000):
+            request = Request(payload)
+            with patch.object(proxy.socket, 'create_connection') as connect:
+                proxy.Connection(request, ('127.0.0.1', 1), None)
+                self.assertTrue(request.response.startswith(b'HTTP/1.1 403'))
+                connect.assert_not_called()
+        for address in ('0.0.0.0', '10.0.0.1', '127.0.0.1', '169.254.169.254',
+                        '172.16.0.1', '192.168.1.1', '192.0.2.1'):
+            records = [(2, 1, 6, '', ('104.16.26.34', 443)),
+                       (2, 1, 6, '', (address, 443))]
+            with patch.object(proxy.socket, 'getaddrinfo', return_value=records):
+                with self.subTest(address=address), self.assertRaises(ValueError):
+                    proxy.dependency_address('registry.npmjs.org:443')
+
     def test_build_policy_rejects_mount_credentials_network_and_privilege_changes(self):
         valid = {
             'Config': {'User': '1000:1000', 'Env': ['HOME=/tmp']},
             'HostConfig': {
                 'Privileged': False, 'ReadonlyRootfs': True, 'NetworkMode': 'execution-network',
                 'Memory': 14 * 1024**3, 'PidsLimit': 1024,
+                'MemorySwap': 14 * 1024**3, 'NanoCpus': 2 * 10**9,
+                'Dns': ['127.0.0.1'],
+                'Tmpfs': {
+                    '/tmp': 'rw,nosuid,size=1073741824,uid=1000,gid=1000',
+                    '/work': 'rw,exec,nosuid,size=10737418240,uid=1000,gid=1000',
+                },
                 'CapDrop': ['ALL'], 'SecurityOpt': ['no-new-privileges'],
             },
-            'Mounts': [{'Type': 'bind', 'RW': False, 'Destination': '/input/source.tar'},
-                       {'Type': 'volume', 'RW': True, 'Destination': '/output'}],
+            'Image': 'sha256:synthetic',
+            'NetworkSettings': {'Networks': {'execution-network': {}}},
+            'Mounts': [{'Type': 'bind', 'RW': False, 'Destination': '/input/source.tar',
+                        'Source': '/admitted/source.tar'},
+                       {'Type': 'volume', 'RW': True, 'Destination': '/output',
+                        'Name': 'execution-output'}],
         }
-        runner.validate_build_policy(valid, 'execution-network')
+        def validate(policy):
+            runner.validate_build_policy(policy, 'execution-network', '/admitted/source.tar',
+                                         'execution-output', 'sha256:synthetic')
+        validate(valid)
         for key, value in [('Privileged', True), ('ReadonlyRootfs', False),
-                           ('NetworkMode', 'host'), ('Memory', 0), ('CapDrop', [])]:
+                           ('NetworkMode', 'host'), ('Memory', 0), ('CapDrop', []),
+                           ('MemorySwap', -1), ('NanoCpus', 0), ('Dns', ['8.8.8.8']),
+                           ('Tmpfs', {})]:
             changed = copy.deepcopy(valid)
             changed['HostConfig'][key] = value
             with self.subTest(key=key), self.assertRaises(ValueError):
-                runner.validate_build_policy(changed, 'execution-network')
-        for name in ('EXPO_TOKEN', 'GITHUB_OUTPUT', 'SSH_AUTH_SOCK'):
+                validate(changed)
+        for name in ('EXPO_TOKEN', 'GITHUB_OUTPUT', 'SSH_AUTH_SOCK', 'UNEXPECTED'):
             changed = copy.deepcopy(valid)
             changed['Config']['Env'].append(name + '=synthetic')
             with self.subTest(name=name), self.assertRaises(ValueError):
-                runner.validate_build_policy(changed, 'execution-network')
+                validate(changed)
         changed = copy.deepcopy(valid)
         changed['Mounts'][0]['RW'] = True
         with self.assertRaises(ValueError):
-            runner.validate_build_policy(changed, 'execution-network')
+            validate(changed)
+        for index, key, value in [(0, 'Source', '/unrelated/sentinel'),
+                                  (1, 'Name', 'unrelated-volume')]:
+            changed = copy.deepcopy(valid)
+            changed['Mounts'][index][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate(changed)
+        for key, value in [('Image', 'sha256:other'),
+                           ('NetworkSettings', {'Networks': {'host': {}}})]:
+            changed = copy.deepcopy(valid)
+            changed[key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                validate(changed)
+        for destination in ('/work', '/tmp'):
+            changed = copy.deepcopy(valid)
+            changed['Mounts'].append({'Type': 'volume', 'RW': True,
+                                      'Destination': destination, 'Name': 'unrelated-volume'})
+            with self.subTest(destination=destination), self.assertRaises(ValueError):
+                validate(changed)
 
     def test_capture_inspector_script_parses_and_reads_inside_with_block(self):
         source = (Path(__file__).parent / 'isolated-qa.py').read_text(encoding='utf-8')

@@ -75,6 +75,20 @@ class LifecycleTests(unittest.TestCase):
     def create(self, role='builder', kind='container'):
         return self.life.create(kind, role, *(['image', 'sleep', '30'] if kind == 'container' else []))
 
+    def test_existing_execution_journal_is_not_overwritten(self):
+        self.life.checkpoint()
+        before = self.life.journal.read_bytes()
+        with self.assertRaisesRegex(ValueError, 'existing execution journal'):
+            Lifecycle('a' * 32, self.life.journal)
+        self.assertEqual(self.life.journal.read_bytes(), before)
+
+    def test_resource_identity_change_preserves_replacement(self):
+        name = self.create()
+        self.fake.items[('container', name)]['id'] = 'f' * 64
+        report = self.life.cleanup()
+        self.assertFalse(report['verified'])
+        self.assertIn(('container', name), self.fake.items)
+
     def test_registration_precedes_create_attempt(self):
         original = self.fake.__call__
         def check(args, **kwargs):

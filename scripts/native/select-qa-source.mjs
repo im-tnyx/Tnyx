@@ -21,6 +21,12 @@ function requireSha(value, label) {
 
 export function selectQaSource(env, api) {
   requireOwnerDispatch(env);
+  if (
+    env.QA_PLATFORM !== 'android' || env.QA_MODE !== 'build' ||
+    env.GITHUB_WORKFLOW_REF !== 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' ||
+    env.GITHUB_WORKFLOW_SHA !== env.GITHUB_SHA ||
+    !/^[1-9][0-9]{0,15}$/.test(env.GITHUB_RUN_ID ?? '')
+  ) throw new Error('Invalid trusted native workflow revision, run or Android build mode.');
   const base = requireSha(env.GITHUB_SHA, 'GITHUB_SHA');
   const source = env.QA_SOURCE || 'main';
   const signing = env.QA_SIGNING || 'ephemeral';
@@ -61,8 +67,7 @@ export function selectQaSource(env, api) {
   ) {
     throw new Error('A positive PR number is required when source is pr.');
   }
-  const requestedHead =
-    expected === '' ? undefined : requireSha(expected, 'expected_sha');
+  const requestedHead = requireSha(expected, 'expected_sha');
   if (requestedHead === base) {
     throw new Error('PR must contain changes beyond main.');
   }
@@ -72,7 +77,7 @@ export function selectQaSource(env, api) {
   if (pr.base?.repo?.id !== 1496080772 || pr.base?.sha !== base) {
     throw new Error('PR must target current main in im-tnyx/Tnyx.');
   }
-  if (requestedHead !== undefined && head !== requestedHead) {
+  if (head !== requestedHead) {
     throw new Error('PR HEAD differs from expected_sha; dispatch again.');
   }
   if (head === base) {
@@ -144,7 +149,8 @@ if (
         ].join('\n'),
       );
     }
-    console.log(
+    if (process.argv.includes('--json')) console.log(JSON.stringify(selected));
+    else console.log(
       `Admitted ${selected.source}${selected.prNumber ? ` #${selected.prNumber}` : ''} (${selected.head}) for ${selected.signing} Android QA APK.`,
     );
   } catch (error) {

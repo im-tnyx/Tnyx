@@ -877,6 +877,11 @@ test('Android QA APK source selector admits main or non-behind owner PR with eph
     GITHUB_TRIGGERING_ACTOR: 'im-tnyx',
     GITHUB_RUN_ATTEMPT: '1',
     GITHUB_SHA: mainSha,
+    GITHUB_WORKFLOW_SHA: mainSha,
+    GITHUB_WORKFLOW_REF: 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main',
+    GITHUB_RUN_ID: '123',
+    QA_PLATFORM: 'android',
+    QA_MODE: 'build',
   };
   const pr = {
     number: 19,
@@ -976,6 +981,7 @@ test('Android QA APK source selector admits main or non-behind owner PR with eph
           QA_SOURCE: 'pr',
           QA_SIGNING: 'ephemeral',
           QA_PR_NUMBER: '19',
+          QA_EXPECTED_SHA: prHead,
         },
         api({
           compare: {

@@ -1,5 +1,7 @@
 # PR3-NATIVE-LIFECYCLE-01 — Execution-scoped Docker lifecycle & reconciliation
 
+This record preserves the earlier local reconciliation. Its candidate was subsequently published as `cf9d8c335e1f5df81d2fe1740e2f21b0093ef9d2`. The earlier uncommitted-work inventory below is historical. Current local acceptance, ownership, SDK permission and live/APK evidence are tracked in [PR3-NATIVE-LIFECYCLE-ACCEPTANCE-01](pr3-native-lifecycle-acceptance.md). Do not reconstruct the earlier scratch checkout or reset to `d2d3136`.
+
 | Field | Record |
 | --- | --- |
 | Task ID / assignment ID | `PR3-NATIVE-LIFECYCLE-01` / follow-up local reconciliation |

@@ -1,0 +1,47 @@
+{
+  "purpose": "control-only proposed source for independent review; not authorization",
+  "base": "8d775806d392fbc4d098f3d41c0119fbed423940",
+  "repositoryId": 1496080772,
+  "sourceHead": "cf9d8c335e1f5df81d2fe1740e2f21b0093ef9d2",
+  "sourceCandidateSha256": "06f822785702ef855261b4ea03f249ce6fbb6b7e20433a859b7bbad129c3150d",
+  "launcherSha256": "b672872a4e5e13fc36132acada0ce74f6fa19d622ca2448f0a2ca5f17b0f9cbe",
+  "releaseDigest": "7b39f5e318982971d6302625cb6ce9426b3214b5571846824cc945530c9d8bae",
+  "releaseManifest": {
+    "expo_worker.py": "652a3a483b6624cdd8f4e60b339fdfd24131c87d65330d4c1150cb5a090e8291",
+    "github_remote.py": "d11fbbc36195d3659187d541ddb904f2dea45a3f622a91c2cdfe6cd192d6a189",
+    "local_session.py": "45dfcf4bc602b4fa82501147aa63686398cad2c7e46126b58c9e8216624dc4d9",
+    "owner_authorization.py": "024b330050e4963cf09b24b0cb888a60aff2a413eecbf40606814014eb4b0738",
+    "process_runtime.py": "daeda2fac069b5830ef172af512555b3ff0d94cb02b310f40a147d053df66e35",
+    "production_entrypoint.py": "dd16b5fd49db9a6b4e95c91ef24c91b4d55cb5ffc09ff3f382747f11ad3b4251",
+    "protected_install.py": "47fe3cba3991346697b6b6b05393b9f367d29d08c57eb52b812bb8ce225fa8e3",
+    "remote_stop.py": "6e10f83255eb14d561a8b7aea300f49fd924c44e3babfbb7e5310234a5a4c6ad",
+    "supervision.py": "82b1dcc12fa0a5fe901334c76f66e75e2b00f3afb28f1703b28603bd8ce531f2",
+    "trust_ledger.py": "738dd5c870fd23a2da166b08eea1730767ef149a177815abcb8740226ceaf01f",
+    "trusted_admission.py": "231ac0b389fb599b08298e231a45353424c62f0311bbaa4f308a1af9694583f9",
+    "trusted_controller.py": "1f17858794e046a6c90ecfe02576e6b50193a17f866eec336f5b142f1eae6e92",
+    "trusted_source.py": "83aee07cbcd28ed462fb777f1e67605298b7ddde215d2a7aca2209b47fc195ec",
+    "watchdog.py": "1076fe40105193416d5409a873dd2198dcb166e7b0b0830822f5aa9ee09f71b8",
+    "launcher_proof.py": "6340b169d58490bbde6ebaece30c4f19f9fceeeabcad169a76e4d357657fbb76"
+  },
+  "testHashes": {
+    "deployment_test.py": "c63196d3d4f62b34c1d823c549434e24fb5ed4ac9237caee88f69efd8ff9ae49",
+    "github_remote_test.py": "9d8eabdaf8206953cadbbfd26ff259e20283033839e4d8a411eb47fd6c5f70ad",
+    "local_session_test.py": "4ff5c0c4ae1113c94b4e89484fdbeeb2377e88fd365fa853abc0ba551436f93f",
+    "process_runtime_test.py": "01be21071a98a12dff0b40fbe6c265be60e9d06f6a50876b228779001fc64233",
+    "production_entrypoint_test.py": "8f66ce06b0c02b68c80ed9162d74ed1fdd4c35da82bc19772914db6d4c1ff9f4",
+    "protected_install_test.py": "a077d31d789c10617aca35d679523e22063542a05701c34cf563f84f472b3479",
+    "remote_stop_test.py": "a1144308f44c55618cd03a41ee296376962c6e9c1fae98314ba9ee6d123e3b0c",
+    "trusted_admission_test.py": "ed5fdceb482fb7ce97ae0a549589a84d5647c469c5595c6a817d02e43d7b7b2a",
+    "trusted_controller_test.py": "8ee81dffe24700b0480743b39dbdb12e19bfdea5688afb7a31dc7543bee25984",
+    "trusted_launcher_test.py": "4ffe29b5e11ff37aebee7ae4c8e25054af3c5f2aac7ed79bd37bc0a75f8df26e",
+    "watchdog_test.py": "c2aacf8c58eba809293c1237d1e32de7b28befa80ec8a13eb8bf15773ea1bbf0"
+  },
+  "allowedOperations": [
+    "recover",
+    "stop",
+    "health",
+    "synthetic-proof"
+  ],
+  "liveEnabled": false,
+  "hostedAuthority": "separately authenticated human operator pending"
+}
