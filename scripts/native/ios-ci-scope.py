@@ -5,7 +5,7 @@ from pathlib import Path
 import re
 import subprocess
 
-SIGNING_ONLY = {'.github/workflows/mobile-qa-build.yml', '.github/workflows/mobile.yml',
+SIGNING_ONLY = {'scripts/native/android-ci.py', 'scripts/native/android_ci_test.py','.github/workflows/mobile-qa-build.yml', '.github/workflows/mobile.yml',
     'scripts/native/sign-ios.py', 'scripts/native/ios_signing.py', 'scripts/native/ios_signing_test.py',
     'scripts/native/ios-source.mjs', 'scripts/native/tests/ios-admission.test.mjs',
     'scripts/native/ios-ci-scope.py', 'scripts/native/ios_scope_test.py'}

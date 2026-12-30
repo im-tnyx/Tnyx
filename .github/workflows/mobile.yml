@@ -7,6 +7,65 @@ on:
 permissions:
   contents: read
 jobs:
+  android_pr3_qa:
+    name: Reviewed PR3 Android QA
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'df2c0a4705d2c0663954d347e122004d5c037e44' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      # Owner explicitly accepted hosted SDK use in PR3-ANDROID-HOSTED-ACCEPTANCE-01.
+      ANDROID_SDK_LICENSE_ACCEPTED: android-sdk-license
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Admit exact reviewed ordinary Android PR candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/android-ci.py admit
+      - name: Measure runner resources and reclaim unused host tools
+        run: python3 -I -B scripts/native/android-ci.py capacity
+      - name: Compile isolated dual-ABI APK and sign with disposable QA identity
+        id: compiler
+        run: python3 -I -B scripts/native/android-ci.py build
+      - name: Revalidate immutable PR source before ordinary artifact export
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/android-ci.py verify
+      - name: Upload independently inspected ordinary ephemeral QA APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-Android-QA-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          archive: true
+      - name: Preserve capacity and bounded Android diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-Android-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/tnyx-android-pr3/runner-capacity.json
+            ${{ runner.temp }}/tnyx-android-pr3/hosted-capacity.json
+            ${{ runner.temp }}/tnyx-android-pr3/executor.log
+            ${{ runner.temp }}/tnyx-android-pr3/failure.json
+            ${{ runner.temp }}/tnyx-android-pr3/native-output/*/provenance.json
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/image-build.log
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/build.log
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/execution-state.json
+          if-no-files-found: ignore
+          retention-days: 3
+          archive: true
   ios_change_scope:
     if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 }}
     runs-on: ubuntu-24.04
