@@ -1,5 +1,7 @@
 """Compiler orchestration fixtures. These never execute CocoaPods or Xcode."""
 import io
+import importlib.util
+from contextlib import redirect_stderr
 import json
 import os
 from pathlib import Path
@@ -14,6 +16,11 @@ from unittest.mock import patch
 from ios_compiler import (Commands, MIN_DISK, SDK_VERSION, XCODE_VERSION, compile_app,
                           digest, environment, package_app, select_scheme, select_workspace)
 from ios_contract import compiler_preflight, inspect_app_archive
+
+cli_spec = importlib.util.spec_from_file_location('ios_build_diagnostics',
+    Path(__file__).with_name('ios-build.py'))
+cli_diagnostics = importlib.util.module_from_spec(cli_spec)
+cli_spec.loader.exec_module(cli_diagnostics)
 
 
 def admitted(device=False):
@@ -80,14 +87,140 @@ class CompilerTests(unittest.TestCase):
             return 'ruby fixture'
         return ''
 
-    def compile(self, device=False, revalidate=lambda: None, simulator_smoke=False):
+    def compile(self, device=False, revalidate=lambda: None, simulator_smoke=False,
+                report=lambda stage, **details: None):
         self.target = 'device' if device else 'simulator'
         with patch.dict(os.environ, {'RUNNER_ENVIRONMENT':'github-hosted'}), \
              patch('ios_compiler.platform.machine', return_value='arm64'), \
              patch('ios_compiler.shutil.disk_usage') as disk:
             disk.return_value.free = MIN_DISK
             return compile_app(admitted(device), self.work, run=self.command,
-                               revalidate=revalidate, system='Darwin',simulator_smoke=simulator_smoke)
+                               revalidate=revalidate, system='Darwin',simulator_smoke=simulator_smoke,
+                               report=report)
+
+    def test_postbuild_stages_identify_capture_failure_without_success_receipt(self):
+        stages=[]
+        def report(stage, **details): stages.append(stage)
+        original=self.command
+        def fail(args, **kwargs):
+            result=original(args, **kwargs)
+            if args[:2] == ['xcodebuild','-workspace']:
+                (self.work/'derived/Build/Products/Release-iphonesimulator/TNYXPreview.app/Expo.plist').unlink()
+            return result
+        self.command=fail
+        with self.assertRaises(FileNotFoundError):
+            self.compile(report=report)
+        self.assertEqual(stages[-1], 'expo-policy')
+        self.assertNotIn('archive-inspection', stages)
+        self.assertFalse((self.work/'artifact').exists())
+
+    def test_launch_failure_keeps_inspected_unsigned_candidate_and_fails_acceptance(self):
+        original=self.command
+        stages=[]
+        def smoke(args, **kwargs):
+            if args[:4] == ['xcrun','simctl','list','devices']:
+                return json.dumps({'devices':{'com.apple.CoreSimulator.SimRuntime.iOS-26-4':[
+                    dict(isAvailable=True,name='iPhone Fixture',state='Shutdown',
+                         udid='12345678-1234-1234-1234-123456789abc')]}})
+            if args[:3] == ['xcrun','simctl','launch']:
+                raise ValueError('untrusted simulator output')
+            return original(args,**kwargs)
+        self.command=smoke
+        artifact, receipt=self.compile(simulator_smoke=True,
+            report=lambda stage, **details: stages.append(stage))
+        self.assertEqual(receipt['simulator']['status'],'FAILED')
+        self.assertEqual(receipt['simulator']['stage'],'simulator-launch')
+        self.assertFalse(receipt['simulator']['functionalAcceptance'])
+        self.assertEqual(receipt['appArchiveSha256'], digest(artifact/'TNYX.app.zip'))
+        self.assertTrue((artifact/'compiler-receipt.json').is_file())
+        self.assertIn('simulator-launch',stages)
+        self.assertTrue(any(c[:3]==['xcrun','simctl','shutdown'] for c in self.calls))
+
+    def test_launch_and_shutdown_failures_both_remain_in_receipt(self):
+        original=self.command
+        def smoke(args, **kwargs):
+            if args[:4] == ['xcrun','simctl','list','devices']:
+                return json.dumps({'devices':{'com.apple.CoreSimulator.SimRuntime.iOS-26-4':[
+                    dict(isAvailable=True,name='iPhone Fixture',state='Shutdown',
+                         udid='12345678-1234-1234-1234-123456789abc')]}})
+            if args[:3] in (['xcrun','simctl','launch'],['xcrun','simctl','shutdown']):
+                raise ValueError('untrusted simulator output')
+            return original(args, **kwargs)
+        self.command=smoke
+        artifact, receipt=self.compile(simulator_smoke=True)
+        self.assertEqual(receipt['simulator']['stage'],'simulator-launch')
+        self.assertEqual(receipt['simulator']['shutdown'],
+                         {'status':'FAILED','errorCode':'ValueError'})
+        self.assertEqual(receipt['appArchiveSha256'], digest(artifact/'TNYX.app.zip'))
+
+    def test_simulator_selection_failure_preserves_inspected_candidate(self):
+        original=self.command
+        def smoke(args, **kwargs):
+            if args[:4] == ['xcrun','simctl','list','devices']:
+                raise ValueError('untrusted device output')
+            return original(args, **kwargs)
+        self.command=smoke
+        artifact, receipt=self.compile(simulator_smoke=True)
+        self.assertEqual(receipt['simulator']['status'],'FAILED')
+        self.assertEqual(receipt['simulator']['stage'],'simulator-selection')
+        self.assertEqual(receipt['appArchiveSha256'], digest(artifact/'TNYX.app.zip'))
+
+    def test_diagnostic_inventory_is_bounded_metadata_without_paths_or_contents(self):
+        app=self.work/'Actual.app';self.app(app)
+        (app/'Frameworks/hermes.framework/nonstandard name').write_bytes(b'synthetic')
+        inventory=cli_diagnostics.output_inventory(app=app)
+        self.assertEqual(inventory['bundleId'],'expected')
+        self.assertEqual(inventory['updatesEnabled'],'expected')
+        self.assertGreater(inventory['embeddedJsBytes'],0)
+        self.assertNotIn(str(self.work),json.dumps(inventory))
+        self.assertNotIn('synthetic',json.dumps(inventory))
+        self.assertEqual(cli_diagnostics.error_code(ValueError('secret')),'ValueError')
+
+    def test_cli_preserves_precise_failure_diagnostic_before_cleanup(self):
+        admission=self.work/'admission.json';admission.write_text(json.dumps(admitted()))
+        output=self.work/'github-output';seen={}
+        def reject(candidate, work, **kwargs):
+            seen['work']=work
+            for name in ('source','derived'):
+                (work/name).mkdir()
+            kwargs['report']('macho-framework-inspection')
+            raise ValueError('Fat nested code requires separate capture')
+        with patch.object(cli_diagnostics,'compile_app',side_effect=reject), \
+             patch.object(cli_diagnostics.platform,'system',return_value='Darwin'), \
+             patch.object(cli_diagnostics.subprocess,'check_output',return_value=b'a'*40), \
+             patch.dict(os.environ,{'GITHUB_SHA':'a'*40,'RUNNER_TEMP':str(self.work),
+                                    'GITHUB_OUTPUT':str(output)}), \
+             patch.object(sys,'argv',['ios-build.py','build','--admission',str(admission)]), \
+             redirect_stderr(io.StringIO()), self.assertRaises(ValueError):
+            cli_diagnostics.main()
+        diagnostic=json.loads((seen['work']/'logs/stage-diagnostic.json').read_text())
+        self.assertEqual(diagnostic['failure']['stage'],'macho-framework-inspection')
+        self.assertEqual(diagnostic['failure']['reason'],'Fat nested code requires separate capture')
+        self.assertFalse((seen['work']/'source').exists())
+        self.assertFalse((seen['work']/'derived').exists())
+        self.assertNotIn('artifact_dir=',output.read_text())
+
+    def test_cli_keeps_verified_output_but_exits_failure_on_launch_error(self):
+        admission=self.work/'admission.json';admission.write_text(json.dumps(admitted()))
+        output=self.work/'github-output'
+        def failed_launch(candidate, work, **kwargs):
+            artifact=work/'artifact';artifact.mkdir()
+            kwargs['report']('simulator-launch')
+            return artifact,{'appArchiveSha256':'f'*64,
+                             'simulator':{'status':'FAILED','stage':'simulator-launch'}}
+        with patch.object(cli_diagnostics,'compile_app',side_effect=failed_launch), \
+             patch.object(cli_diagnostics.platform,'system',return_value='Darwin'), \
+             patch.object(cli_diagnostics.subprocess,'check_output',return_value=b'a'*40), \
+             patch.dict(os.environ,{'GITHUB_SHA':'a'*40,'RUNNER_TEMP':str(self.work),
+                                    'GITHUB_OUTPUT':str(output)}), \
+             patch.object(sys,'argv',['ios-build.py','build','--admission',str(admission)]), \
+             redirect_stderr(io.StringIO()), self.assertRaises(ValueError):
+            cli_diagnostics.main()
+        self.assertIn('artifact_dir=',output.read_text())
+        work=next(self.work.glob('tnyx-ios-*'))
+        diagnostic=json.loads((work/'logs/stage-diagnostic.json').read_text())
+        self.assertEqual(diagnostic['failure']['stage'],'simulator-launch')
+        self.assertEqual(diagnostic['simulatorLaunch'],'FAILED')
 
     def test_simulator_launch_and_shutdown_smoke_pipeline(self):
         original=self.command

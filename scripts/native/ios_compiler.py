@@ -111,7 +111,8 @@ def package_app(app, archive):
     return digest(archive)
 
 
-def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke=False):
+def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke=False,
+                report=lambda stage, **details: None):
     build_plan(admitted)  # Retain all source/mode/run safety checks.
     require((system or platform.system()) == 'Darwin', 'macOS runner required')
     require(os.environ.get('RUNNER_ENVIRONMENT') == 'github-hosted', 'Disposable hosted runner required')
@@ -141,6 +142,7 @@ def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke
     versions = json.loads((source / 'apps/mobile/package.json').read_text())['dependencies']
     require(versions.get('expo') == '58.1.3' and versions.get('react-native') == '0.88.2',
             'Reviewed Expo/React Native versions changed')
+    report('source-revalidation')
     revalidate()
     run(['npm', 'install', '--global', '--prefix', str(work / 'tools'), 'pnpm@10.34.10',
          '--ignore-scripts', '--no-audit', '--no-fund'], cwd=work, timeout=180)
@@ -174,45 +176,87 @@ def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke
          'ARCHS=' + architecture, 'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO',
          'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=', 'DEVELOPMENT_TEAM=', 'build'],
         cwd=ios, timeout=3600)
+    report('native-compilation-complete')
+    report('source-revalidation')
     revalidate()
+    report('lockfile-verification')
     require(digest(source / 'pnpm-lock.yaml') == lock_hash, 'JS lockfile changed')
     require(digest(ios / 'Podfile.lock') == pod_hash, 'Native lockfile changed during build')
+    report('app-discovery', output=output)
     apps = list(output.glob('*.app'))
     require(len(apps) == 1, 'Ambiguous compiled app output')
+    report('bundle-metadata', app=apps[0])
     info = plistlib.loads((apps[0] / 'Info.plist').read_bytes())
     require(info.get('CFBundleIdentifier') == BUNDLE_ID, 'Compiled preview identity mismatch')
     # Expo stores update policy in Expo.plist rather than always Info.plist.
+    report('expo-policy', app=apps[0])
     updates = plistlib.loads((apps[0] / 'Expo.plist').read_bytes())
     require(updates.get('EXUpdatesEnabled') is False, 'Compiled OTA updates not disabled')
     artifact = work / 'artifact'
     artifact.mkdir()
     archive = artifact / 'TNYX.app.zip'
+    report('archive-packaging', app=apps[0])
     archive_hash = package_app(apps[0], archive)
-    inspection = inspect_app_archive(archive, admitted['target'], allow_frameworks=True)
+    report('archive-inspection')
+    inspection = inspect_app_archive(archive, admitted['target'], allow_frameworks=True,
+                                     on_stage=lambda name: report(name))
     require(inspection['architecture'] == architecture, 'Captured architecture mismatch')
     smoke = {'status': 'NOT_RUN'}
     if simulator_smoke:
         require(admitted['target'] == 'simulator', 'Device launch not authorized')
-        devices = json.loads(run(['xcrun','simctl','list','devices','available','-j'],
-                                 cwd=work,capture=True))['devices']
-        candidates = [d for runtime, items in devices.items() if 'iOS-26-4' in runtime
-                      for d in items if d.get('isAvailable') is True and d.get('name','').startswith('iPhone')]
+        def simulator_error(stage, exc):
+            return {'status':'FAILED','stage':stage,
+                    'errorCode':type(exc).__name__ if type(exc).__name__ in
+                    ('ValueError','FileNotFoundError','OSError','TimeoutExpired','KeyError','TypeError')
+                    else 'OtherError', 'functionalAcceptance':False}
+        try:
+            report('simulator-selection')
+            devices = json.loads(run(['xcrun','simctl','list','devices','available','-j'],
+                                     cwd=work,capture=True))['devices']
+            candidates = [d for runtime, items in devices.items() if 'iOS-26-4' in runtime
+                          for d in items if d.get('isAvailable') is True
+                          and d.get('name','').startswith('iPhone')]
+            if candidates:
+                import uuid
+                udid = str(uuid.UUID(candidates[0]['udid']))
+        except Exception as exc:
+            smoke = simulator_error('simulator-selection', exc)
+            candidates = []
         if candidates:
-            import uuid
-            udid = str(uuid.UUID(candidates[0]['udid']))
+            current_stage, failure = 'simulator-boot', None
             try:
                 if candidates[0].get('state') != 'Booted':
+                    report(current_stage)
                     run(['xcrun','simctl','boot',udid],cwd=work,timeout=120)
+                report(current_stage)
                 run(['xcrun','simctl','bootstatus',udid,'-b'],cwd=work,timeout=180)
+                current_stage = 'simulator-install'
+                report(current_stage)
                 run(['xcrun','simctl','install',udid,str(apps[0])],cwd=work,timeout=120)
+                current_stage = 'simulator-launch'
+                report(current_stage)
                 launch=run(['xcrun','simctl','launch',udid,BUNDLE_ID],cwd=work,capture=True,timeout=60)
                 require(launch.startswith(BUNDLE_ID + ':'), 'Simulator launch receipt mismatch')
                 smoke={'status':'LAUNCHED','udid':udid,'launchReceipt':launch,
                        'functionalAcceptance':False}
+            except Exception as exc:
+                failure = simulator_error(current_stage, exc)
             finally:
-                run(['xcrun','simctl','shutdown',udid],cwd=work,timeout=60)
-        else:
+                try:
+                    report('simulator-shutdown')
+                    run(['xcrun','simctl','shutdown',udid],cwd=work,timeout=60)
+                    shutdown = {'status':'SUCCEEDED'}
+                except Exception as exc:
+                    shutdown = {'status':'FAILED','errorCode':simulator_error(
+                        'simulator-shutdown', exc)['errorCode']}
+                    if failure is None:
+                        failure = simulator_error('simulator-shutdown', exc)
+            if failure is not None:
+                smoke = failure
+            smoke['shutdown'] = shutdown
+        elif smoke['status'] != 'FAILED':
             smoke={'status':'PENDING','reason':'No compatible available iOS26.4 iPhone simulator device'}
+    report('receipt-creation')
     shutil.copyfile(ios / 'Podfile.lock', artifact / 'Podfile.lock')
     receipt = dict(schemaVersion=1, repositoryId=1496080772, admission=admitted,
         createdAt=datetime.now(timezone.utc).isoformat(), kind='ios-' + admitted['target'] + '-unsigned',

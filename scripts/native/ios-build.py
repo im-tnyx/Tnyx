@@ -4,14 +4,113 @@ import json
 import os
 from pathlib import Path
 import platform
+import plistlib
+import re
 import shutil
+import stat
 import subprocess
 import sys
 import tempfile
+from itertools import islice
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from ios_contract import build_plan, compiler_preflight, require
 from ios_compiler import Commands, ROOT, compile_app, environment, digest
+
+SAFE_FAILURE_REASONS = frozenset({
+    'Compiler helper bytes changed', 'Admitted source HEAD changed',
+    'JS lockfile changed', 'Native lockfile changed during build',
+    'Ambiguous compiled app output', 'Compiled preview identity mismatch',
+    'Compiled OTA updates not disabled', 'Missing compiled app',
+    'App symlinks require separate reviewed capture', 'App special file rejected',
+    'App size limit exceeded', 'App member limit exceeded', 'Empty app',
+    'Compressed app size exceeds limit', 'Invalid archive inventory',
+    'Unsafe archive path', 'Unexpected app root', 'Encrypted or special archive entry',
+    'Nested code needs separate signature/entitlement inspection',
+    'Archive size exceeds limit', 'Missing app input', 'Archive size mismatch',
+    'Preview bundle identity required', 'Expected application bundle',
+    'Invalid executable name', 'Truncated Mach-O',
+    'Expected thin x86_64/arm64 executable; fat binaries require separate inspection',
+    'Invalid Mach-O load commands', 'Truncated load command',
+    'Invalid load command size', 'Invalid build version command',
+    'Explicit iOS platform required', 'Device executable requires arm64',
+    'Simulator/device platform mismatch', 'Embedded JavaScript required',
+    'Fat nested code requires separate capture',
+    'Nested library architecture/platform mismatch', 'OTA must remain disabled',
+    'Captured architecture mismatch', 'Simulator launch receipt mismatch',
+    'Captured archive changed',
+})
+
+
+def error_code(exc):
+    return type(exc).__name__ if type(exc).__name__ in (
+        'ValueError', 'FileNotFoundError', 'OSError', 'KeyError', 'TypeError',
+        'TimeoutExpired', 'PermissionError', 'BadZipFile') else 'OtherError'
+
+
+def output_inventory(output=None, app=None):
+    """Bounded metadata only; no file contents, absolute paths or raw names."""
+    result = {}
+    if output is not None:
+        try:
+            result['appCount'] = sum(1 for _ in islice(output.glob('*.app'), 20001))
+        except OSError:
+            result['appCount'] = 'unavailable'
+    if app is None:
+        return result
+    if app.is_symlink():
+        result['inspection'] = 'app-root-symlink'
+        return result
+    try:
+        counts = dict(files=0, directories=0, symlinks=0, special=0, bytes=0)
+        top = []
+        for child in app.iterdir():
+            if len(top) == 24:
+                break
+            top.append(child.name if re.fullmatch(r'[A-Za-z0-9_.-]{1,80}', child.name)
+                       else '<nonstandard>')
+        result['topLevelNames'] = sorted(top)
+        for root, dirs, files in os.walk(app, followlinks=False):
+            for name in dirs + files:
+                item = Path(root) / name
+                mode = item.lstat().st_mode
+                kind = ('symlinks' if stat.S_ISLNK(mode) else 'directories' if stat.S_ISDIR(mode)
+                        else 'files' if stat.S_ISREG(mode) else 'special')
+                counts[kind] += 1
+                if kind == 'files':
+                    counts['bytes'] = min(counts['bytes'] + item.stat().st_size, 1024**3 + 1)
+                if sum(counts[k] for k in ('files', 'directories', 'symlinks', 'special')) > 20000:
+                    counts['truncated'] = True
+                    break
+            if counts.get('truncated'):
+                break
+        result['entries'] = counts
+        for name, key, field in (('Info.plist', 'bundleId', 'CFBundleIdentifier'),
+                                 ('Info.plist', 'packageType', 'CFBundlePackageType'),
+                                 ('Expo.plist', 'updatesEnabled', 'EXUpdatesEnabled')):
+            path = app / name
+            if path.is_file() and not path.is_symlink() and path.stat().st_size <= 1024**2:
+                value = plistlib.loads(path.read_bytes()).get(field)
+                expected = {'bundleId':'dev.tnyx.preview', 'packageType':'APPL',
+                            'updatesEnabled':False}[key]
+                result[key] = 'expected' if value == expected and type(value) == type(expected) else 'other'
+            else:
+                result[key] = 'missing-or-oversize'
+        info_path = app / 'Info.plist'
+        if not info_path.is_file() or info_path.is_symlink() or info_path.stat().st_size > 1024**2:
+            return result
+        info = plistlib.loads(info_path.read_bytes())
+        executable = info.get('CFBundleExecutable')
+        if isinstance(executable, str) and re.fullmatch(r'[A-Za-z0-9_-]{1,80}', executable):
+            path = app / executable
+            if path.is_file() and not path.is_symlink():
+                with path.open('rb') as binary:
+                    result['executableMagic'] = binary.read(4).hex()
+        js = app / 'main.jsbundle'
+        result['embeddedJsBytes'] = js.stat().st_size if js.is_file() and not js.is_symlink() else 0
+    except (OSError, ValueError, TypeError, KeyError, plistlib.InvalidFileException):
+        result['inspection'] = 'unavailable'
+    return result
 
 
 def main():
@@ -52,26 +151,79 @@ def main():
                          cwd=work / 'source', capture=True) == admitted['head'],
                 'Admitted source HEAD changed')
 
+    diagnostic = {'schemaVersion': 1, 'sourceSha': admitted['head'],
+                  'runId': admitted['runId'], 'stage': 'compiler-start',
+                  'nativeCompilation': 'unverified', 'appCapture': 'unverified',
+                  'simulatorLaunch': 'unverified'}
+    def save():
+        path = work / 'logs' / 'stage-diagnostic.json'
+        pending = path.with_suffix('.tmp')
+        pending.write_text(json.dumps(diagnostic, sort_keys=True) + '\n')
+        pending.replace(path)
+
+    def report(stage, **details):
+        diagnostic['stage'] = stage
+        if stage == 'native-compilation-complete':
+            diagnostic['nativeCompilation'] = 'completed'
+        if stage in ('app-discovery', 'bundle-metadata', 'expo-policy', 'archive-packaging'):
+            diagnostic['inventory'] = output_inventory(**details)
+        save()
+
+    def fail(exc, stage=None):
+        diagnostic['failure'] = {'stage': stage or diagnostic['stage'],
+                                 'category': error_code(exc),
+                                 'reason': str(exc) if type(exc) is ValueError and
+                                 str(exc) in SAFE_FAILURE_REASONS else 'redacted'}
+        save()
+        print(f'iOS stage failed: {diagnostic["failure"]["stage"]} '
+              f'({diagnostic["failure"]["category"]}); see bounded diagnostic artifact.',
+              file=sys.stderr)
+
+    artifact = receipt = original_error = launch_error = None
     try:
         artifact, receipt = compile_app(admitted, work, run=commands, revalidate=revalidate,
-                                        simulator_smoke=admitted.get('executionMode') == 'reviewed-pr-ci')
-        output = os.environ.get('GITHUB_OUTPUT')
-        if output:
-            with open(output, 'a') as stream:
-                stream.write(f'artifact_dir={artifact}\narchive_sha256={receipt["appArchiveSha256"]}\n')
-        print('Unsigned iOS app captured; native runtime/device acceptance pending')
-    finally:
+            simulator_smoke=admitted.get('executionMode') == 'reviewed-pr-ci', report=report)
+        diagnostic['nativeCompilation'] = 'completed'
+        diagnostic['appCapture'] = 'verified-unsigned-candidate'
+        diagnostic['simulatorLaunch'] = receipt['simulator']['status']
+        save()
+        if receipt['simulator']['status'] == 'FAILED':
+            launch_error = ValueError('Simulator acceptance failed')
+            original_error = launch_error
+            fail(launch_error, receipt['simulator']['stage'])
+    except Exception as exc:
+        original_error = exc
+        fail(exc)
+    cleanup_error = None
+    try:
+        report('cleanup')
         for name in ('source', 'derived', 'products', 'home', 'tmp', 'tools'):
             item = work / name
             if item.is_symlink():
                 item.unlink()
             elif item.exists():
                 shutil.rmtree(item)
+    except Exception as exc:
+        cleanup_error = exc
+        if original_error is None:
+            fail(exc, 'cleanup')
+        else:
+            diagnostic['cleanupErrorCategory'] = error_code(exc)
+            save()
+    if cleanup_error is not None:
+        raise original_error if original_error is not None else cleanup_error
+    output = os.environ.get('GITHUB_OUTPUT') if original_error is None or launch_error is not None else None
+    if output and artifact is not None:
+        with open(output, 'a') as stream:
+            stream.write(f'artifact_dir={artifact}\narchive_sha256={receipt["appArchiveSha256"]}\n')
+    if original_error is not None:
+        raise original_error
+    print('Unsigned iOS app captured; simulator result in receipt')
 
 
 if __name__ == '__main__':
     try:
         main()
     except Exception:
-        print('iOS compilation failed; no successful artifact emitted.', file=sys.stderr)
+        print('iOS job failed; see bounded stage diagnostics.', file=sys.stderr)
         sys.exit(1)

@@ -107,7 +107,8 @@ def macho_platforms(data, *, library=False):
             'target': 'device' if platforms[0] == 2 else 'simulator'}
 
 
-def inspect_app_archive(path, target, *, allow_frameworks=False):
+def inspect_app_archive(path, target, *, allow_frameworks=False,
+                        on_stage=lambda stage: None):
     """Inspect data without extraction or execution; not a signature verifier."""
     require(target in ('simulator', 'device'), 'Invalid target')
     with zipfile.ZipFile(path) as archive:
@@ -143,10 +144,13 @@ def inspect_app_archive(path, target, *, allow_frameworks=False):
         executable = info.get('CFBundleExecutable')
         require(isinstance(executable, str) and re.fullmatch('[A-Za-z0-9_-]{1,80}', executable),
                 'Invalid executable name')
+        on_stage('macho-framework-inspection')
         binary = macho_platforms(read(executable))
         require(binary['target'] == target, 'Simulator/device platform mismatch')
+        on_stage('embedded-javascript-inspection')
         require(len(read('main.jsbundle')) > 0, 'Embedded JavaScript required')
         if allow_frameworks:
+            on_stage('macho-framework-inspection')
             for name, entry in names.items():
                 if entry.is_dir() or name == 'Payload/TNYX.app/' + executable:
                     continue
