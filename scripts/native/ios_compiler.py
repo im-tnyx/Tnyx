@@ -163,11 +163,14 @@ def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke
     listing = json.loads(run(['xcodebuild', '-list', '-json', '-workspace', str(workspace)],
                              cwd=ios, capture=True))
     scheme = select_scheme(listing, workspace)
-    output = work / 'products'
+    # Keep CocoaPods' per-configuration/per-platform product layout intact.
+    # A global CONFIGURATION_BUILD_DIR overrides pod target directories while
+    # Swift module-map search paths still reference DerivedData/Build/Products.
+    output = work / 'derived/Build/Products' / ('Release-' + sdk)
     run(['xcodebuild', '-workspace', str(workspace), '-scheme', scheme, '-configuration', 'Release',
          '-sdk', sdk + SDK_VERSION, '-destination', 'generic/platform=iOS' +
          ('' if admitted['target'] == 'device' else ' Simulator'),
-         '-derivedDataPath', str(work / 'derived'), 'CONFIGURATION_BUILD_DIR=' + str(output),
+         '-derivedDataPath', str(work / 'derived'),
          'ARCHS=' + architecture, 'ONLY_ACTIVE_ARCH=YES', 'CODE_SIGNING_ALLOWED=NO',
          'CODE_SIGNING_REQUIRED=NO', 'CODE_SIGN_IDENTITY=', 'DEVELOPMENT_TEAM=', 'build'],
         cwd=ios, timeout=3600)

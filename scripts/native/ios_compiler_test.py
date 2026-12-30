@@ -72,7 +72,8 @@ class CompilerTests(unittest.TestCase):
         if args[:2] == ['xcodebuild','-list']:
             return json.dumps({'workspace':{'schemes':['Pods', 'TNYXPreview']}})
         if args[:2] == ['xcodebuild','-workspace']:
-            self.app(self.work/'products/TNYXPreview.app')
+            sdk='iphoneos' if self.target=='device' else 'iphonesimulator'
+            self.app(self.work/'derived/Build/Products'/('Release-'+sdk)/'TNYXPreview.app')
         if args == ['node','--version']:
             return 'v24.22.3'
         if args == ['ruby','--version']:
@@ -120,6 +121,12 @@ class CompilerTests(unittest.TestCase):
         self.assertIn('CODE_SIGNING_ALLOWED=NO',next(c for c in self.calls if c[:2]==['xcodebuild','-workspace']))
         self.assertTrue(any('--frozen-lockfile' in c for c in self.calls))
         self.assertTrue(any('pod' == c[0] and 'install' in c for c in self.calls))
+
+    def test_xcode_preserves_cocoapods_configuration_product_directories(self):
+        self.compile()
+        build=next(c for c in self.calls if c[:2]==['xcodebuild','-workspace'])
+        self.assertFalse(any(c.startswith('CONFIGURATION_BUILD_DIR=') for c in build))
+        self.assertEqual(build[build.index('-derivedDataPath')+1],str(self.work/'derived'))
 
     def test_device_pipeline_never_signs_or_claims_installability(self):
         _, receipt = self.compile(True)
