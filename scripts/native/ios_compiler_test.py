@@ -183,8 +183,10 @@ class CompilerTests(unittest.TestCase):
             seen['work']=work
             for name in ('source','derived'):
                 (work/name).mkdir()
-            kwargs['report']('macho-framework-inspection')
-            raise ValueError('Fat nested code requires separate capture')
+            kwargs['report']('macho-framework-inspection',
+                member='Frameworks/hermes.framework/hermes',fileType='framework',
+                magic='cafebabe',architecture='arm64',platform='device')
+            raise ValueError('Nested library platform mismatch')
         with patch.object(cli_diagnostics,'compile_app',side_effect=reject), \
              patch.object(cli_diagnostics.platform,'system',return_value='Darwin'), \
              patch.object(cli_diagnostics.subprocess,'check_output',return_value=b'a'*40), \
@@ -195,7 +197,10 @@ class CompilerTests(unittest.TestCase):
             cli_diagnostics.main()
         diagnostic=json.loads((seen['work']/'logs/stage-diagnostic.json').read_text())
         self.assertEqual(diagnostic['failure']['stage'],'macho-framework-inspection')
-        self.assertEqual(diagnostic['failure']['reason'],'Fat nested code requires separate capture')
+        self.assertEqual(diagnostic['failure']['reason'],'Nested library platform mismatch')
+        self.assertEqual(diagnostic['nestedBinary'],{
+            'member':'Frameworks/hermes.framework/hermes','fileType':'framework',
+            'magic':'cafebabe','architecture':'arm64','platform':'device'})
         self.assertFalse((seen['work']/'source').exists())
         self.assertFalse((seen['work']/'derived').exists())
         self.assertNotIn('artifact_dir=',output.read_text())

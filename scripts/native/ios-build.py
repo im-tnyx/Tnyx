@@ -37,6 +37,12 @@ SAFE_FAILURE_REASONS = frozenset({
     'Simulator/device platform mismatch', 'Embedded JavaScript required',
     'Fat nested code requires separate capture',
     'Nested library architecture/platform mismatch', 'OTA must remain disabled',
+    'Expected big-endian universal Mach-O', 'Invalid universal table',
+    'Invalid universal reserved field', 'Unsupported or duplicate universal architecture',
+    'Invalid universal slice alignment', 'Universal slice outside file',
+    'Universal slice is not thin 64-bit Mach-O', 'Overlapping universal slices',
+    'Universal table and Mach-O header disagree', 'Nested library platform mismatch',
+    'Required simulator architecture absent', 'Expected nested 64-bit Mach-O library',
     'Captured architecture mismatch', 'Simulator launch receipt mismatch',
     'Captured archive changed',
 })
@@ -167,6 +173,24 @@ def main():
             diagnostic['nativeCompilation'] = 'completed'
         if stage in ('app-discovery', 'bundle-metadata', 'expo-policy', 'archive-packaging'):
             diagnostic['inventory'] = output_inventory(**details)
+        if stage == 'macho-framework-inspection' and 'member' in details:
+            member = details['member']
+            parts = member.split('/') if isinstance(member, str) else []
+            safe_member = (member if len(member) <= 256 and 1 <= len(parts) <= 8
+                           and all(re.fullmatch(r'[A-Za-z0-9_.@+-]{1,80}', part)
+                                   and part not in ('.', '..') for part in parts)
+                           else '<nonstandard>')
+            diagnostic['nestedBinary'] = {
+                'member': safe_member,
+                'fileType': details['fileType'] if details.get('fileType') in
+                    ('framework', 'dylib', 'unclassified') else 'unclassified',
+                'magic': details['magic'] if details.get('magic') in
+                    ('cafebabe', 'cafebabf', 'cffaedfe', 'bebafeca', 'bfbafeca') else 'other',
+                'architecture': details.get('architecture') if details.get('architecture') in
+                    ('arm64', 'x86_64') else 'unavailable',
+                'platform': details.get('platform') if details.get('platform') in
+                    ('simulator', 'device') else 'unavailable',
+            }
         save()
 
     def fail(exc, stage=None):

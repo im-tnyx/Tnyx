@@ -199,7 +199,7 @@ def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke
     archive_hash = package_app(apps[0], archive)
     report('archive-inspection')
     inspection = inspect_app_archive(archive, admitted['target'], allow_frameworks=True,
-                                     on_stage=lambda name: report(name))
+                                     on_stage=lambda name, **details: report(name, **details))
     require(inspection['architecture'] == architecture, 'Captured architecture mismatch')
     smoke = {'status': 'NOT_RUN'}
     if simulator_smoke:
