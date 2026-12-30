@@ -7,6 +7,54 @@ on:
 permissions:
   contents: read
 jobs:
+  ios_pr3_simulator:
+    name: Reviewed PR3 iOS Simulator
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    runs-on: macos-26
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify exact event and current PR source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/ios-ci.py admit --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Compile and smoke-launch reviewed unsigned simulator app
+        id: compiler
+        run: python3 -I -B scripts/native/ios-build.py build --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Recheck immutable source before ordinary candidate artifact upload
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/ios-ci.py verify --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Upload ordinary unsigned candidate output (never signing input)
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-iOS-simulator-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          archive: true
+      - name: Preserve bounded failure diagnostics
+        if: ${{ failure() && steps.compiler.outputs.logs_dir != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-iOS-failed-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.logs_dir }}/
+          retention-days: 1
+          archive: true
   check:
     runs-on: ubuntu-24.04
     timeout-minutes: 15

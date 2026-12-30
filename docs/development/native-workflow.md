@@ -6,13 +6,13 @@ Local integration acceptance is complete. The final frozen executor produced a f
 
 ## Interface and admission
 
-The existing `.github/workflows/mobile-qa-build.yml` is named **TNYX MOBILE BUILD**. Its inputs are `platform=android`, `mode=build`, `source=main|pr`, `signing=ephemeral|persistent-test`, `pr_number` and `expected_sha`. PR source requires a positive PR number and an exact lowercase forty-character expected SHA. Main accepts an optional matching expected SHA and rejects a PR number. Persistent-test signing is main-only. Ephemeral keys do not guarantee upgrades across separate runs.
+The existing `.github/workflows/mobile-qa-build.yml` is named **TNYX MOBILE BUILD**. Its inputs are `platform=android|ios|all`, `ios_target=simulator|device`, `mode=build`, `source=main|pr`, `signing=ephemeral|persistent-test`, `pr_number` and `expected_sha`. Android keeps its existing executor and signing contracts; iOS has an executable unsigned compiler adapter on the Owner-approved disposable macOS route; actual signing stays blocked (see below). PR source requires a positive PR number and an exact lowercase forty-character expected SHA. Main accepts an optional matching expected SHA and rejects a PR number. Persistent-test signing is main-only. Ephemeral Android keys do not guarantee upgrades across separate runs.
 
 Server-side job guards reject non-main/non-Owner/rerun/wrong-workflow dispatches before checkout. A separate reject job fails visibly for those invalid dispatches. Trusted Python and Node admission then recheck repository/Owner IDs, actor and triggering actor, workflow path/ref/revision, run ID and first attempt, clean checkout HEAD/origin and current main. Eligible PRs must be open, same-repository, Owner-authored, target exact current main and include it without behind commits. Source is revalidated before execution, artifact export, key admission and final upload binding.
 
 All dispatch inputs enter scripts through environment variables. They are never interpolated into shell command text. GitHub API access uses only the read-only `contents`, `pull-requests` and `actions` permissions. Admission/API child environments exclude signing secrets and Actions command-file channels.
 
-## Source and execution boundary
+## Android source and execution boundary
 
 The trusted executor is checked out at the admitted main workflow revision. A separate fresh bare Git repository contains application source objects fetched at the admitted exact SHA. Raw regular Git blobs construct the source tar. Symlinks, submodules and unsafe archive paths are rejected. No source-controlled helper is executed on the host.
 
@@ -20,7 +20,7 @@ Trusted lifecycle, Dockerfile, archive pins, proxy, native preparation/capture, 
 
 Application stdout/stderr is captured to bounded files. It is never streamed to GitHub Actions command parsing. Host console messages are constant trusted status/failure text. Failure does not upload a successful artifact. The old direct-host `build-android.mjs`, `sign-android.mjs` and host-SDK preparation helper remain historical source files and are not called by this candidate workflow.
 
-## Hosted toolchain prerequisites
+## Android hosted toolchain prerequisites
 
 The candidate targets Linux amd64 `ubuntu-24.04` with Docker Buildx, cgroup v2 and at least two CPUs. Preparation measures actual daemon memory, host `MemAvailable`, workspace free space and Docker data-root free space before archive acquisition/image construction. Build preparation requires roughly 16 GiB total daemon memory, at least 15 GiB currently available host memory and 20 GiB free on both storage locations. Signing-only preparation requires roughly 4 GiB total / 3 GiB available memory and the same disk headroom. An unsuitable host fails visibly without shrinking isolation limits or falling back to direct-runner compilation.
 
@@ -30,7 +30,7 @@ The non-secret repository variable `ANDROID_SDK_LICENSE_ACCEPTED=android-sdk-lic
 
 `archive-urls.json` maps exactly ten reviewed names to official HTTPS URLs. Acquisition is bounded by size/time and verifies existing `archives.json` SHA256 values. No host SDK, package cache or license store is mounted. Node/JDK base digests and offline image installation remain pinned. Separate jobs may rebuild different image bytes from identical reviewed inputs. Build image and signer image identities are therefore separately recorded, with equality of the trusted normalized script/pin map required. Reproducible image or APK output is not claimed.
 
-## Receipts and artifact service binding
+## Android receipts and artifact service binding
 
 Only the trusted host exports the four-file artifact inventory after native verification and cleanup succeed.
 
@@ -45,7 +45,7 @@ Pinned upload-artifact v7 with `archive: true` produces a real artifact ID and c
 
 The artifact service's digest identifies the uploaded ZIP, not the APK or provenance individually. Before protected signing, the authenticated GitHub API returns a signed storage URL. The token is not forwarded to storage. Only HTTPS on the reviewed storage host suffixes is accepted and secondary redirects fail closed. The exact compressed bytes/size are independently checked before extraction. Extraction accepts exactly four bounded regular filenames, rejects duplicate/extra/path-traversal/symlink/special/encrypted entries, then rechecks receipt/APK/checksum/build-info identity. API metadata lacks artifact run-attempt identity, so attempt is independently bound through the current trusted run response, producer outputs and receipt. Live service semantics/permissions remain a hosted acceptance requirement. See [artifact API](https://docs.github.com/en/rest/actions/artifacts) and the [pinned upload action contract](https://github.com/actions/upload-artifact/tree/cf430e030ddbb5b0abf93d22962f4752f3646cd9).
 
-## Signing separation
+## Android signing separation
 
 Ephemeral builds use the accepted separate, network-disabled signer after source execution and capture. The fresh QA key exists only in signer tmpfs. The final verifier uses the trusted host account UID for private bind outputs, including non-1000 Linux runner accounts. The untrusted builder remains UID1000.
 
@@ -64,3 +64,38 @@ The candidate is unpublished. GitHub requires dispatchable workflow content on t
 The current read-only [protect-main configuration](https://github.com/im-tnyx/Tnyx/rules/29462643) is active on the default branch. It requires strict App5032971 attribution/integrity checks, signed commits, CODEOWNERS review/thread resolution and squash delivery. It has no bypass actors and reports `current_user_can_bypass=never`. This establishes configured controls, not a newly executed merge-enforcement test. Current integrity failure means normal delivery requirements are unmet. A separate authorized governance decision must establish a legitimate delivery route before hosted activation. No existing executable bypass is assumed and no ruleset change or merge attempt is performed here.
 
 No local or static result proves hosted execution, protected Environment enforcement, actual artifact-service behavior, physical 16 KiB Android runtime, install/upgrade, device startup or production readiness.
+
+## iOS compiler candidate — PR3-IOS-COMPILER-INTEGRATION-01
+
+The Owner explicitly accepts compilation of exact reviewed same-repository source in a disposable GitHub-hosted macOS job. This provides job separation and fresh infrastructure, **not a hostile-code sandbox**. Reviewed source and dependency hooks may access runner files, runner-user privileges and service credentials. Child environment filtering and temporary homes reduce accidental exposure but cannot secure a compromised runner. No Apple, Expo, production or persistent signing secret is supplied; signing remains a separate protected job with an unconditional unimplemented-signing rejection.
+
+### Executable route
+
+The existing **TNYX MOBILE BUILD** workflow routes `platform=ios|all` through `ios-admit` and `ios-compile`. Admission independently checks current trusted main, fresh Owner dispatch/run/attempt, and same-repository immutable source. Use `source=pr`, `pr_number=3`, `expected_sha=<actual reviewed published PR head>`, `ios_target=simulator`, `signing=ephemeral` for a credential-free simulator build. Device preparation uses `source=main`, `ios_target=device`, `signing=persistent-test`; output is still unsigned and cannot install on a physical device. Android retains its existing main-only executor and selector defaults.
+
+The selected runner is `macos-26`; `DEVELOPER_DIR=/Applications/Xcode_26.4.1.app/Contents/Developer`. The adapter requires exact `Xcode 26.4.1 / Build version 17E202` and SDK `26.4` (iphonesimulator or iphoneos), measures at least **25 GiB free** before acquisition and records actual ImageVersion, architecture, Ruby and Node. Node is configured as 24.22.3, pnpm as 10.34.10 and CocoaPods must report 1.17.0. Expo SDK 58 requires Xcode 26.4+ according to [Expo version reference](https://docs.expo.dev/versions/v58.0.0/); the selected tools are listed in [GitHub's macos-26 image inventory](https://github.com/actions/runner-images/blob/main/images/macos/macos-26-Readme.md). Labels roll; missing exact tools fail rather than silently change version. Availability/quota and actual measured capacity remain hosted acceptance.
+
+`ios-build.py build --admission <json>` runs only on Darwin in a github-hosted runner and checks the trusted helper checkout revision. `ios_compiler.py` fetches the exact admitted SHA from the fixed public HTTPS repository into a separate temporary source checkout without a credential helper or hooks, verifies HEAD, rejects submodules/source symlinks, verifies the reviewed Expo/React Native versions and pnpm packageManager, then runs:
+
+1. Install pinned pnpm into the job's private temporary tools directory.
+2. `pnpm install --frozen-lockfile --ignore-scripts` in the monorepo root.
+3. In `apps/mobile`, `pnpm exec expo prebuild --platform ios --no-install --skip-dependency-update react-native,react`, using QA config, no dotenv or Expo login.
+4. In generated `ios`, `pod install` (add `--deployment` if a Podfile.lock already exists). First native resolution is **not frozen**: baseline has no CocoaPods lock. Capture generated Podfile.lock and its digest for review/replay; no dependency upgrade is written into repository source.
+5. Discover exactly one workspace and its matching shared app scheme using `xcodebuild -list -json`. No hardcoded TNYX workspace name or absent Gemfile is assumed.
+6. Run Release `xcodebuild build` with explicit SDK, generic simulator/device destination, derived/product directories, simulator runner architecture or device arm64, `ONLY_ACTIVE_ARCH=YES`, `CODE_SIGNING_ALLOWED=NO`, `CODE_SIGNING_REQUIRED=NO`, empty signing identity/team. Release embeds JavaScript and does not start Metro or a simulator automatically.
+
+Each subprocess has a deadline and process-group cleanup; logs go to bounded files, not Actions command parsing. Failed builds preserve those logs as a separate one-day untrusted diagnostic artifact, never as successful build output. The child environment excludes tokens, Apple/Expo secrets and GITHUB_ENV/PATH/OUTPUT/STEP_SUMMARY. Network is available for public dependencies. This does not remove runner service credentials from the shared VM. Source/dependency/derived/tools/home material is removed in finally; bounded logs and output live only until the disposable job ends. Host crash or daemonized hostile descendants are residual platform risks, not proven containment.
+
+### Captured output and trust
+
+After compilation, the adapter verifies JS and generated Pod locks did not change, preview identity `dev.tnyx.preview`, explicit `Expo.plist` updates disablement, one native app and embedded `main.jsbundle`. It packages bounded regular files as `TNYX.app.zip` under `Payload/TNYX.app`, rejecting symlinks, special files, extra apps/extensions and oversized inputs. The parser checks thin executable and nested framework/dylib Mach-O platform/architecture; universal fat binaries are rejected until independently supported. Nested code inspection is structural, not signature validation. Actual Expo/Hermes output support still needs the hosted run.
+
+Workflow revalidates source selection before build and before upload. Output inventory: `TNYX.app.zip`, `compiler-receipt.json`, `Podfile.lock`, `SHA256SUMS`. The receipt binds source/run/target, observed toolchain, lock hashes, executor hashes and archive size/SHA-256. It explicitly reports `independentProvenance=false`, `hostileCodeSandbox=false`, `signatureVerified=false`, `physicalDeviceAccepted=false`; same-runner observations can be forged by code that compromises that VM. The upload action returns a separate service artifact ID/digest. Future signing must independently authenticate service origin, exact bytes and the approved artifact; a compiler receipt alone never authorizes signing. Simulator artifacts retain seven days; unsigned device signing inputs retain one day.
+
+### Activation and actual remaining gates
+
+Local fixtures exercise real orchestration calls with mocked CocoaPods/Xcode and synthetic Mach-O files. No local result is macOS compilation, simulator launch, Apple signing or iPhone acceptance. The prior metadata-only sign plan remains available and `sign-ios.py preflight` still rejects all signing; no Apple credential mapping was added.
+
+As independently read back for this task, `mobile-qa-build.yml` is absent on main (404) and not in registered workflow inventory. Existing guards require the workflow/executor on exact current main. Therefore **there is no presently supported pre-merge dispatch route for this candidate**: `--ref feat/mobile-preview-and-qa-builds` cannot bypass these guards. [GitHub dispatch documentation](https://docs.github.com/en/actions/reference/workflows-and-actions/events-that-trigger-workflows#workflow_dispatch) also requires default-branch workflow presence. Signed publication to existing PR #3 is the next preparation step; it does not by itself register the workflow or authorize dispatch/merge. Normal governance/default-branch delivery or an explicitly approved bounded event/guard change within existing PR #3 is needed before actual hosted execution. No extra PR, bootstrap change or hidden alternate event is introduced here.
+
+After legitimate delivery and separate execution authorization: dispatch TNYX MOBILE BUILD from exact current main with the inputs above and record ios-compile output/service IDs; inspect native app in Simulator separately. Complete Apple CMS/profile/certificate/entitlement authentication, independent artifact verification and temporary-keychain signing/cleanup before any real main-only device signing. See [accepted risks and deferred hardening](../security/security-backlog.md). Expo Live, Codespaces authorization and D1–D3 migration remain outside this task.

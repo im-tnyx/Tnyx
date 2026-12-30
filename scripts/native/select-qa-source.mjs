@@ -19,14 +19,20 @@ function requireSha(value, label) {
   return value;
 }
 
-export function selectQaSource(env, api) {
+export function selectQaSource(env, api, { platform = 'android' } = {}) {
   requireOwnerDispatch(env);
   if (
-    env.QA_PLATFORM !== 'android' || env.QA_MODE !== 'build' ||
-    env.GITHUB_WORKFLOW_REF !== 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' ||
+    !['android', 'ios'].includes(platform) ||
+    env.QA_PLATFORM !== platform ||
+    env.QA_MODE !== 'build' ||
+    env.GITHUB_WORKFLOW_REF !==
+      'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' ||
     env.GITHUB_WORKFLOW_SHA !== env.GITHUB_SHA ||
     !/^[1-9][0-9]{0,15}$/.test(env.GITHUB_RUN_ID ?? '')
-  ) throw new Error('Invalid trusted native workflow revision, run or Android build mode.');
+  )
+    throw new Error(
+      'Invalid trusted native workflow revision, run or build mode.',
+    );
   const base = requireSha(env.GITHUB_SHA, 'GITHUB_SHA');
   const source = env.QA_SOURCE || 'main';
   const signing = env.QA_SIGNING || 'ephemeral';
@@ -150,9 +156,10 @@ if (
       );
     }
     if (process.argv.includes('--json')) console.log(JSON.stringify(selected));
-    else console.log(
-      `Admitted ${selected.source}${selected.prNumber ? ` #${selected.prNumber}` : ''} (${selected.head}) for ${selected.signing} Android QA APK.`,
-    );
+    else
+      console.log(
+        `Admitted ${selected.source}${selected.prNumber ? ` #${selected.prNumber}` : ''} (${selected.head}) for ${selected.signing} Android QA APK.`,
+      );
   } catch (error) {
     console.error(`Mobile QA admission failed: ${error.message}`);
     process.exitCode = 1;
