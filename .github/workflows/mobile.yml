@@ -9,7 +9,7 @@ permissions:
 jobs:
   android_pr3_qa:
     name: Reviewed PR3 Android QA
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == 'df2c0a4705d2c0663954d347e122004d5c037e44' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '7210b75eabfdf0746c81e7a2a4d92b09d23426bd' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
     runs-on: ubuntu-24.04
     timeout-minutes: 120
     permissions:
@@ -59,6 +59,9 @@ jobs:
             ${{ runner.temp }}/tnyx-android-pr3/hosted-capacity.json
             ${{ runner.temp }}/tnyx-android-pr3/executor.log
             ${{ runner.temp }}/tnyx-android-pr3/failure.json
+            ${{ runner.temp }}/tnyx-android-pr3/resource-budget.json
+            ${{ runner.temp }}/tnyx-android-pr3/precompile-capacity.json
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/memory-observation.json
             ${{ runner.temp }}/tnyx-android-pr3/native-output/*/provenance.json
             ${{ runner.temp }}/tnyx-android-pr3/native-work/*/image-build.log
             ${{ runner.temp }}/tnyx-android-pr3/native-work/*/build.log

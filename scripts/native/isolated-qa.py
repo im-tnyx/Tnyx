@@ -24,6 +24,18 @@ from docker_lifecycle import Lifecycle
 ROOT = Path(__file__).resolve().parents[2]
 NATIVE = ROOT / 'scripts/native'
 MAX_APK = 512 * 1024 * 1024
+# Bounded hosted validation experiment; tmpfs pages count within this cgroup.
+BUILDER_GIB = 13
+AVAILABLE_GIB = 14
+TOTAL_GIB = 15
+
+
+def memory_sample(telemetry, record):
+    telemetry['samples'] += 1
+    telemetry['maxObservedBytes']=max(telemetry['maxObservedBytes'],int(record['memory.current']))
+    telemetry['cgroupPeakBytes']=max(telemetry['cgroupPeakBytes'],int(record['memory.peak']))
+    for key,value in (line.split() for line in record['memory.events'].splitlines()):
+        telemetry['events'][key]=max(telemetry['events'].get(key,0),int(value))
 IMAGE_FILES = [
     'scripts/mobile/common.mjs', 'scripts/native/prepare-android.mjs',
     'scripts/native/local-network.mjs', 'scripts/native/verify-apk.py',
@@ -78,7 +90,7 @@ def validate_build_policy(inspect, network, source, volume, image):
     if (
         inspect['Config']['User'] != '1000:1000' or host['Privileged']
         or not host['ReadonlyRootfs'] or host['NetworkMode'] != network
-        or host['Memory'] != 14 * 1024**3 or host['PidsLimit'] != 1024
+        or host['Memory'] != BUILDER_GIB * 1024**3 or host['PidsLimit'] != 1024
         or host['MemorySwap'] != host['Memory'] or host['NanoCpus'] != 2 * 10**9
         or host['Dns'] != ['127.0.0.1']
         or host['Tmpfs'] != {
@@ -189,6 +201,28 @@ def wait_for_build(name, log_path, timeout):
                 del tail[:-262144]
         reader = threading.Thread(target=drain, daemon=True)
         reader.start()
+        stopped = threading.Event()
+        telemetry = {'profile':'bounded-13GiB-experiment', 'samples':0, 'unavailableSamples':0,
+                     'observation':'sampled cgroup values; final peak/events may be unavailable after exit',
+                     'includesTelemetryProcess':True, 'finalCgroupObservationAvailable':False,
+                     'maxObservedBytes':0, 'cgroupPeakBytes':0, 'events':{}}
+        def sample_memory():
+            while not stopped.is_set():
+                try:
+                    result = docker('exec', name, 'python3', '-I', '-B', '-c',
+                        "import json,pathlib; p=pathlib.Path('/sys/fs/cgroup'); "
+                        "print(json.dumps({k:(p/k).read_text() for k in ('memory.current','memory.peak','memory.events')}))",
+                        timeout=5, check=False)
+                    if result.returncode:
+                        raise ValueError('cgroup unavailable')
+                    record=json.loads(result.stdout)
+                    memory_sample(telemetry,record)
+                except Exception:
+                    telemetry['unavailableSamples'] += 1
+                log_path.with_name('memory-observation.json').write_text(json.dumps(telemetry,indent=2)+'\n')
+                stopped.wait(5)
+        monitor=threading.Thread(target=sample_memory,daemon=True)
+        monitor.start()
         try:
             process.wait(timeout=timeout)
         except BaseException:
@@ -198,9 +232,14 @@ def wait_for_build(name, log_path, timeout):
             process.wait(timeout=5)
             raise
         finally:
+            stopped.set()
+            monitor.join(timeout=7)
             reader.join(timeout=1)
             log_path.write_bytes(tail)
     state = json.loads(docker('inspect', '--format', '{{json .State}}', name).stdout)
+    telemetry['finalDockerOOMKilled']=state['OOMKilled']
+    telemetry['finalDockerExitCode']=state['ExitCode']
+    log_path.with_name('memory-observation.json').write_text(json.dumps(telemetry,indent=2)+'\n')
     log_path.with_name('execution-state.json').write_text(json.dumps(state, indent=2) + '\n')
     if state['Running'] or state['ExitCode'] != 0 or state['OOMKilled']:
         raise RuntimeError(f'Native execution failed; inspect build.log; state={state["Status"]}, exit={state["ExitCode"]}, OOM={state["OOMKilled"]}')
@@ -228,7 +267,7 @@ def execute(image, source, lock, workspace, timeout, *, lifecycle):
         '--mount', volume_mount,
         '--tmpfs', '/work:rw,exec,nosuid,size=10737418240,uid=1000,gid=1000',
         '--env', f'DEPENDENCY_PROXY_IP={address}', '--env', f'SOURCE_LOCK_SHA256={lock}',
-        *isolated_args(image, network=network, memory='14g', pids='1024'),
+        *isolated_args(image, network=network, memory=f'{BUILDER_GIB}g', pids='1024'),
         'bash', '/opt/tnyx/scripts/native/toolchain/build-qa.sh',
     ]
     builder = lifecycle.create('container', 'builder', *args)

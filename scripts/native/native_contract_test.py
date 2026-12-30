@@ -119,7 +119,7 @@ class AdmissionTests(unittest.TestCase):
         hosted.capacity(valid, 15 * 1024**3, 30 * 1024**3, 30 * 1024**3)
         for info, available, workspace, docker in [
             ({**valid, 'MemTotal': 8 * 1024**3}, 7 * 1024**3, 30 * 1024**3, 30 * 1024**3),
-            (valid, 14 * 1024**3, 30 * 1024**3, 30 * 1024**3),
+            (valid, 13 * 1024**3, 30 * 1024**3, 30 * 1024**3),
             (valid, 15 * 1024**3, 14 * 1024**3, 30 * 1024**3),
             (valid, 15 * 1024**3, 30 * 1024**3, 14 * 1024**3),
             ({**valid, 'OSType': 'windows'}, 15 * 1024**3, 30 * 1024**3, 30 * 1024**3),

@@ -25,6 +25,20 @@ proxy = load('dependency_proxy', 'toolchain/dependency-proxy.py')
 
 
 class BoundaryTests(unittest.TestCase):
+    def test_memory_experiment_limit_and_no_swap_are_consistent(self):
+        self.assertEqual(runner.BUILDER_GIB,13)
+        self.assertEqual(runner.AVAILABLE_GIB,14)
+        args=runner.isolated_args('fixture',memory=f'{runner.BUILDER_GIB}g')
+        self.assertEqual(args[args.index('--memory')+1],'13g')
+        self.assertEqual(args[args.index('--memory-swap')+1],'13g')
+
+    def test_cgroup_samples_retain_peak_and_event_maxima(self):
+        observation={'samples':0,'maxObservedBytes':0,'cgroupPeakBytes':0,'events':{}}
+        for current,peak,oom in ((100,150,1),(50,120,0)):
+            runner.memory_sample(observation,{'memory.current':str(current),'memory.peak':str(peak),
+                'memory.events':f'oom {oom}\noom_kill {oom}\n'})
+        self.assertEqual(observation['cgroupPeakBytes'],150)
+        self.assertEqual(observation['events']['oom_kill'],1)
     def test_isolated_python_entrypoints(self):
         for name in ('isolated-qa.py', 'live_lifecycle_test.py'):
             result = subprocess.run([sys.executable, '-I', '-B',
@@ -120,8 +134,8 @@ class BoundaryTests(unittest.TestCase):
             'Config': {'User': '1000:1000', 'Env': ['HOME=/tmp']},
             'HostConfig': {
                 'Privileged': False, 'ReadonlyRootfs': True, 'NetworkMode': 'execution-network',
-                'Memory': 14 * 1024**3, 'PidsLimit': 1024,
-                'MemorySwap': 14 * 1024**3, 'NanoCpus': 2 * 10**9,
+                'Memory': 13 * 1024**3, 'PidsLimit': 1024,
+                'MemorySwap': 13 * 1024**3, 'NanoCpus': 2 * 10**9,
                 'Dns': ['127.0.0.1'],
                 'Tmpfs': {
                     '/tmp': 'rw,nosuid,size=1073741824,uid=1000,gid=1000',

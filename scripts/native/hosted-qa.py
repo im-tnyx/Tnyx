@@ -97,9 +97,9 @@ def capacity(info, available_bytes, workspace_free, docker_free, *, signing=Fals
     contract.require(info.get('OSType') == 'linux' and info.get('Architecture') in ('x86_64', 'amd64')
                      and info.get('NCPU', 0) >= 2 and str(info.get('CgroupVersion')) == '2',
                      'Linux amd64 Docker with cgroup v2 and two CPUs required')
-    required = (4 if signing else 16) * 1024**3
+    required = (4 if signing else native.TOTAL_GIB) * 1024**3
     contract.require(info.get('MemTotal', 0) >= required - 512 * 1024**2
-                     and available_bytes >= (3 if signing else 15) * 1024**3,
+                     and available_bytes >= (3 if signing else native.AVAILABLE_GIB) * 1024**3,
                      'Insufficient measured native runner memory; no direct-runner fallback')
     contract.require(min(workspace_free, docker_free) >= 20 * 1024**3,
                      'At least 20 GiB free on workspace and Docker storage required')

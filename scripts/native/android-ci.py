@@ -15,7 +15,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 import native_contract as contract
 
 ROOT = Path(__file__).resolve().parents[2]
-PREVIOUS_HEAD = 'df2c0a4705d2c0663954d347e122004d5c037e44'
+PREVIOUS_HEAD = '7210b75eabfdf0746c81e7a2a4d92b09d23426bd'
 
 
 def load(name, filename):
@@ -116,8 +116,19 @@ def build(work, admitted):
     deadline=time.monotonic()+108*60
     hashes=hosted.executor_hashes()
     hashes['scripts/native/android-ci.py']=contract.digest(Path(__file__))
+    budget = {'profile':'bounded-13GiB-experiment','provenPeakAvailable':False,
+              'builderLimitBytes':hosted.native.BUILDER_GIB*1024**3,
+              'minimumAvailableBytes':hosted.native.AVAILABLE_GIB*1024**3,
+              'proxyLimitBytes':256*1024**2,'keeperLimitBytes':128*1024**2,
+              'outputTmpfsLimitBytes':512*1024**2,'additionalAvailableReserveBytes':128*1024**2,
+              'note':'builder work/tmp tmpfs are charged within builder cgroup; no swap'}
+    (work/'resource-budget.json').write_text(json.dumps(budget,indent=2))
     cache=hosted.prepare(work)
     source=hosted.fetch_source(work,admitted['head'])
+    before_compile=snapshot(work)
+    (work/'precompile-capacity.json').write_text(json.dumps(before_compile,indent=2))
+    hosted.capacity(before_compile['docker'],before_compile['availableMemoryBytes'],
+                    before_compile['workspaceFreeBytes'],before_compile['dockerFreeBytes'])
     remaining=int(deadline-time.monotonic())
     # Preserve existing 1800s image-build and 1200s capture/sign/verify/cleanup budgets.
     contract.require(remaining>3060,'Insufficient bounded compilation time remains')

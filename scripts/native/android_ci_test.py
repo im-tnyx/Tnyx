@@ -50,14 +50,14 @@ class AndroidCITests(unittest.TestCase):
     def test_capacity_thresholds_unchanged(self):
         info={'OSType':'linux','Architecture':'amd64','NCPU':4,'CgroupVersion':'2','MemTotal':16*1024**3}
         ci.hosted.capacity(info,15*1024**3,20*1024**3,20*1024**3)
-        for available,disk in ((14*1024**3,20*1024**3),(15*1024**3,19*1024**3)):
+        for available,disk in ((13*1024**3,20*1024**3),(15*1024**3,19*1024**3)):
             with self.assertRaises(ValueError):ci.hosted.capacity(info,available,disk,disk)
 
     def test_failed_capacity_retains_before_and_after_measurements(self):
         with tempfile.TemporaryDirectory() as temporary:
             work=Path(temporary)
             info={'docker':{'OSType':'linux','Architecture':'amd64','NCPU':4,'CgroupVersion':'2','MemTotal':16*1024**3},
-                  'availableMemoryBytes':14*1024**3,'workspaceFreeBytes':30*1024**3,'dockerFreeBytes':30*1024**3}
+                  'availableMemoryBytes':13*1024**3,'workspaceFreeBytes':30*1024**3,'dockerFreeBytes':30*1024**3}
             with patch.dict(ci.os.environ,{'RUNNER_ENVIRONMENT':'github-hosted','ANDROID_SDK_LICENSE_ACCEPTED':'android-sdk-license'}), \
                  patch.object(ci.sys,'platform','linux'),patch.object(ci,'snapshot',return_value=info), \
                  patch.object(ci,'CLEANUP_ROOTS',()):
@@ -98,7 +98,9 @@ class AndroidCITests(unittest.TestCase):
                 with patch.object(ci.hosted,'prepare',return_value=work/'cache'), \
                      patch.object(ci.hosted,'fetch_source',return_value=work/'source.git'), \
                      patch.object(ci.hosted,'executor_hashes',return_value=hashes.copy()), \
-                     patch.object(ci.hosted,'run',return_value=b'lock'),patch.object(ci,'run_compiler',side_effect=compiler), \
+                     patch.object(ci.hosted,'run',return_value=b'lock'),patch.object(ci,'snapshot',return_value={
+                         'docker':{'OSType':'linux','Architecture':'amd64','NCPU':4,'CgroupVersion':'2','MemTotal':16*1024**3},
+                         'availableMemoryBytes':15*1024**3,'workspaceFreeBytes':30*1024**3,'dockerFreeBytes':30*1024**3}),patch.object(ci,'run_compiler',side_effect=compiler), \
                      patch.object(ci.hosted,'job_output') as export, \
                      patch.dict(ci.os.environ,{'GH_TOKEN':'fixture-secret','GITHUB_OUTPUT':'fixture-command-file'}):
                     if wrong:
