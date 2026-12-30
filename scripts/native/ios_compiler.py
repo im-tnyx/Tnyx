@@ -10,6 +10,7 @@ import os
 from pathlib import Path
 import platform
 import plistlib
+import re
 import shutil
 import signal
 import stat
@@ -44,30 +45,53 @@ def environment(home, temporary, path):
 
 class Commands:
     def __init__(self, env, logs):
-        self.env, self.logs, self.index = env, logs, 0
+        self.env, self.logs, self.index, self.last_result = env, logs, 0, None
         logs.mkdir()
 
     def __call__(self, args, *, cwd, timeout=120, capture=False):
         self.index += 1
+        self.last_result = None
         log = self.logs / f'{self.index:02d}.log'
+        start = time.monotonic()
+        stop_reason = None
         # Never stream untrusted compiler output to GitHub command processing.
         with log.open('wb') as output:
-            proc = subprocess.Popen(args, cwd=cwd, env=self.env, stdout=output,
-                                    stderr=subprocess.STDOUT, start_new_session=True)
+            try:
+                proc = subprocess.Popen(args, cwd=cwd, env=self.env, stdout=output,
+                                        stderr=subprocess.STDOUT, start_new_session=True)
+            except OSError:
+                self.last_result = {'index': self.index, 'returnCode': None,
+                                    'durationMs': int((time.monotonic() - start) * 1000),
+                                    'outputBytes': 0, 'stopReason': 'spawn-error'}
+                (self.logs / f'{self.index:02d}.meta.json').write_text(
+                    json.dumps(self.last_result, sort_keys=True) + '\n')
+                raise
             try:
                 deadline = time.monotonic() + timeout
                 while proc.poll() is None:
-                    require(time.monotonic() < deadline, 'Build command timed out')
-                    require(log.stat().st_size <= 128 * 1024**2, 'Build log limit exceeded')
+                    if time.monotonic() >= deadline:
+                        stop_reason = 'timeout'
+                        break
+                    if log.stat().st_size > 128 * 1024**2:
+                        stop_reason = 'output-limit'
+                        break
                     time.sleep(.2)
-                require(proc.returncode == 0, f'Build command failed; see bounded log {self.index}')
             finally:
                 try:
                     os.killpg(proc.pid, signal.SIGKILL)
                 except ProcessLookupError:
                     pass
                 proc.wait(timeout=10)
-        require(log.stat().st_size <= 128 * 1024**2, 'Build log limit exceeded')
+        size = log.stat().st_size
+        self.last_result = {'index': self.index, 'returnCode': proc.returncode,
+                            'durationMs': int((time.monotonic() - start) * 1000),
+                            'outputBytes': size, 'stopReason': stop_reason or 'completed'}
+        (self.logs / f'{self.index:02d}.meta.json').write_text(
+            json.dumps(self.last_result, sort_keys=True) + '\n')
+        require(stop_reason != 'timeout', 'Build command timed out')
+        require(stop_reason != 'output-limit' and size <= 128 * 1024**2,
+                'Build log limit exceeded')
+        require(proc.returncode == 0, f'Build command failed; see bounded log {self.index}')
         if capture:
             require(log.stat().st_size <= 2 * 1024**2, 'Command metadata exceeds limit')
             return log.read_text().strip()
@@ -205,10 +229,18 @@ def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke
     if simulator_smoke:
         require(admitted['target'] == 'simulator', 'Device launch not authorized')
         def simulator_error(stage, exc):
-            return {'status':'FAILED','stage':stage,
+            result = {'status':'FAILED','stage':stage,
                     'errorCode':type(exc).__name__ if type(exc).__name__ in
                     ('ValueError','FileNotFoundError','OSError','TimeoutExpired','KeyError','TypeError')
                     else 'OtherError', 'functionalAcceptance':False}
+            if str(exc) in ('Simulator launch receipt mismatch',
+                            'Simulator process liveness mismatch'):
+                result['failureReason'] = str(exc)
+            outcome = getattr(run, 'last_result', None)
+            if isinstance(outcome, dict):
+                result['commandOutcome'] = outcome
+                report(stage, commandOutcome=outcome)
+            return result
         try:
             report('simulator-selection')
             devices = json.loads(run(['xcrun','simctl','list','devices','available','-j'],
@@ -236,9 +268,17 @@ def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke
                 current_stage = 'simulator-launch'
                 report(current_stage)
                 launch=run(['xcrun','simctl','launch',udid,BUNDLE_ID],cwd=work,capture=True,timeout=60)
-                require(launch.startswith(BUNDLE_ID + ':'), 'Simulator launch receipt mismatch')
+                match = re.fullmatch(re.escape(BUNDLE_ID) + r': ([1-9][0-9]{0,9})', launch)
+                require(match is not None, 'Simulator launch receipt mismatch')
+                pid = int(match.group(1))
+                current_stage = 'simulator-liveness'
+                report(current_stage)
+                time.sleep(5)
+                process = run(['/bin/ps','-p',str(pid),'-o','comm='],cwd=work,capture=True,timeout=15)
+                require(Path(process).name == info['CFBundleExecutable'],
+                        'Simulator process liveness mismatch')
                 smoke={'status':'LAUNCHED','udid':udid,'launchReceipt':launch,
-                       'functionalAcceptance':False}
+                       'processLiveness':'VERIFIED','pid':pid,'functionalAcceptance':False}
             except Exception as exc:
                 failure = simulator_error(current_stage, exc)
             finally:

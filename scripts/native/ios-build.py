@@ -44,6 +44,7 @@ SAFE_FAILURE_REASONS = frozenset({
     'Universal table and Mach-O header disagree', 'Nested library platform mismatch',
     'Required simulator architecture absent', 'Expected nested 64-bit Mach-O library',
     'Captured architecture mismatch', 'Simulator launch receipt mismatch',
+    'Simulator process liveness mismatch', 'Simulator acceptance failed',
     'Captured archive changed',
 })
 
@@ -169,6 +170,11 @@ def main():
 
     def report(stage, **details):
         diagnostic['stage'] = stage
+        outcome = details.get('commandOutcome')
+        if isinstance(outcome, dict):
+            diagnostic['commandOutcome'] = {key: outcome[key] for key in
+                ('index', 'returnCode', 'durationMs', 'outputBytes', 'stopReason')
+                if key in outcome}
         if stage == 'native-compilation-complete':
             diagnostic['nativeCompilation'] = 'completed'
         if stage in ('app-discovery', 'bundle-metadata', 'expo-policy', 'archive-packaging'):

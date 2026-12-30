@@ -17,3 +17,7 @@ Before real Apple credential access, implement independently authenticated artif
 ## IOS-CAPTURE-01 — Broader native formats and lifecycle evidence
 
 Current simulator capture supports a thin arm64/x86_64 app executable and thin or bounded universal arm64/x86_64 nested libraries with explicit LC_BUILD_VERSION simulator platform checks on every slice. It still rejects app extensions, nested apps, symlinks, malformed universal wrappers and unsupported binary formats. Validate actual React Native/Expo/Hermes output on the next hosted compile before extending formats further. Simulator runtime, physical-device acceptance, host-crash cleanup and independently authenticated build provenance remain unverified. The ordinary simulator artifact and same-runner receipt cannot become protected Apple signing input.
+
+## IOS-SIM-RUNTIME-01 — Scoped launch diagnostics
+
+The first hosted arm64 simulator app compiled, passed archive inspection and installed, but `simctl launch` produced an empty captured log and a generic failure category. Preserve the command exit/timeout/size metadata and verify a launched PID remains the expected app process before calling simulator smoke acceptance. Further app-specific crash reporting can be added only if the bounded launch outcome does not identify the fault; do not upload broad system logs or infer Apple signing failure without a diagnostic. The ordinary simulator artifact remains unsigned and cannot be promoted to protected signing input.

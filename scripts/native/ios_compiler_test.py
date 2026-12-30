@@ -85,6 +85,8 @@ class CompilerTests(unittest.TestCase):
             return 'v24.22.3'
         if args == ['ruby','--version']:
             return 'ruby fixture'
+        if args[:2] == ['/bin/ps','-p']:
+            return '/tmp/TNYXPreview.app/TNYXPreview'
         return ''
 
     def compile(self, device=False, revalidate=lambda: None, simulator_smoke=False,
@@ -92,6 +94,7 @@ class CompilerTests(unittest.TestCase):
         self.target = 'device' if device else 'simulator'
         with patch.dict(os.environ, {'RUNNER_ENVIRONMENT':'github-hosted'}), \
              patch('ios_compiler.platform.machine', return_value='arm64'), \
+             patch('ios_compiler.time.sleep', return_value=None), \
              patch('ios_compiler.shutil.disk_usage') as disk:
             disk.return_value.free = MIN_DISK
             return compile_app(admitted(device), self.work, run=self.command,
@@ -135,6 +138,40 @@ class CompilerTests(unittest.TestCase):
         self.assertTrue((artifact/'compiler-receipt.json').is_file())
         self.assertIn('simulator-launch',stages)
         self.assertTrue(any(c[:3]==['xcrun','simctl','shutdown'] for c in self.calls))
+
+    def test_empty_launch_output_rejected_even_when_command_succeeds(self):
+        original=self.command
+        def smoke(args, **kwargs):
+            if args[:4] == ['xcrun','simctl','list','devices']:
+                return json.dumps({'devices':{'com.apple.CoreSimulator.SimRuntime.iOS-26-4':[
+                    dict(isAvailable=True,name='iPhone Fixture',state='Shutdown',
+                         udid='12345678-1234-1234-1234-123456789abc')]}})
+            if args[:3] == ['xcrun','simctl','launch']:
+                return ''
+            return original(args, **kwargs)
+        self.command=smoke
+        _, receipt=self.compile(simulator_smoke=True)
+        self.assertEqual(receipt['simulator']['status'],'FAILED')
+        self.assertEqual(receipt['simulator']['failureReason'],'Simulator launch receipt mismatch')
+        self.assertFalse(any(c[0]=='/bin/ps' for c in self.calls))
+
+    def test_launch_pid_without_process_liveness_rejected(self):
+        original=self.command
+        def smoke(args, **kwargs):
+            if args[:4] == ['xcrun','simctl','list','devices']:
+                return json.dumps({'devices':{'com.apple.CoreSimulator.SimRuntime.iOS-26-4':[
+                    dict(isAvailable=True,name='iPhone Fixture',state='Shutdown',
+                         udid='12345678-1234-1234-1234-123456789abc')]}})
+            if args[:3] == ['xcrun','simctl','launch']:
+                return 'dev.tnyx.preview: 42'
+            if args[0]=='/bin/ps':
+                return ''
+            return original(args, **kwargs)
+        self.command=smoke
+        _, receipt=self.compile(simulator_smoke=True)
+        self.assertEqual(receipt['simulator']['status'],'FAILED')
+        self.assertEqual(receipt['simulator']['stage'],'simulator-liveness')
+        self.assertEqual(receipt['simulator']['failureReason'],'Simulator process liveness mismatch')
 
     def test_launch_and_shutdown_failures_both_remain_in_receipt(self):
         original=self.command
@@ -239,6 +276,8 @@ class CompilerTests(unittest.TestCase):
         self.command=smoke
         _,receipt=self.compile(simulator_smoke=True)
         self.assertEqual(receipt['simulator']['status'],'LAUNCHED')
+        self.assertEqual(receipt['simulator']['processLiveness'],'VERIFIED')
+        self.assertEqual(receipt['simulator']['pid'],42)
         self.assertTrue(any(c[:3]==['xcrun','simctl','shutdown'] for c in self.calls))
 
     def test_absent_pinned_simulator_records_launch_pending(self):
@@ -375,6 +414,37 @@ class CompilerTests(unittest.TestCase):
         output=runner([sys.executable,'-c','print("::warning::untrusted fixture")'],cwd=self.work,capture=True)
         self.assertEqual(output,'::warning::untrusted fixture')
         self.assertIn('::warning::', (self.work/'logs/01.log').read_text())
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX process groups exercised in Linux suite')
+    def test_empty_command_failure_records_exit_code_without_raw_output(self):
+        runner=Commands(environment(self.work,self.work,os.environ['PATH']),self.work/'logs')
+        with self.assertRaises(ValueError):
+            runner([sys.executable,'-c','import sys;sys.exit(7)'],cwd=self.work,capture=True)
+        metadata=json.loads((self.work/'logs/01.meta.json').read_text())
+        self.assertEqual(metadata['returnCode'],7)
+        self.assertEqual(metadata['outputBytes'],0)
+        self.assertEqual(metadata['stopReason'],'completed')
+        self.assertEqual(runner.last_result,metadata)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX process groups exercised in Linux suite')
+    def test_empty_successful_command_records_zero_exit_code(self):
+        runner=Commands(environment(self.work,self.work,os.environ['PATH']),self.work/'logs')
+        self.assertEqual(runner([sys.executable,'-c','pass'],cwd=self.work,capture=True),'')
+        metadata=json.loads((self.work/'logs/01.meta.json').read_text())
+        self.assertEqual(metadata['returnCode'],0)
+        self.assertEqual(metadata['outputBytes'],0)
+
+    @unittest.skipIf(os.name == 'nt', 'POSIX process groups exercised in Linux suite')
+    def test_spawn_failure_cannot_reuse_previous_command_outcome(self):
+        runner=Commands(environment(self.work,self.work,os.environ['PATH']),self.work/'logs')
+        runner([sys.executable,'-c','pass'],cwd=self.work)
+        with self.assertRaises(FileNotFoundError):
+            runner(['/definitely-missing-tnyx-executable'],cwd=self.work)
+        metadata=json.loads((self.work/'logs/02.meta.json').read_text())
+        self.assertEqual(metadata['index'],2)
+        self.assertIsNone(metadata['returnCode'])
+        self.assertEqual(metadata['stopReason'],'spawn-error')
+        self.assertEqual(runner.last_result,metadata)
 
 
 if __name__ == '__main__': unittest.main()
