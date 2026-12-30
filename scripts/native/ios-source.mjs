@@ -6,6 +6,12 @@ import { selectQaSource } from './select-qa-source.mjs';
 import { capture, requireCurrentMain, repository } from '../mobile/common.mjs';
 
 export function admitIos(env, api) {
+  if (
+    env.QA_IOS_SIGN === 'true' &&
+    (env.QA_IOS_TARGET !== 'device' || env.QA_SOURCE !== 'main')
+  ) {
+    throw new Error('Apple signing requires main device target');
+  }
   if (!['simulator', 'device'].includes(env.QA_IOS_TARGET)) {
     throw new Error('Explicit iOS simulator or device target required');
   }

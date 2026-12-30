@@ -1,4 +1,4 @@
-"""Apple QA signing plan only. No key access or signing activation is implemented."""
+"""Apple QA signing entry point. Protected activation is explicitly required."""
 import argparse
 from datetime import datetime, timezone
 import json
@@ -45,18 +45,24 @@ def signing_plan(admission, profile, certificate, pins, artifact, *, now):
         'cleanupFinally': ['restore original keychain search list', 'lock/delete temporary keychain',
                            'delete proof-only certificate/profile/password files',
                            'verify keychain and temporary files absent before artifact export'],
-        'unimplementedGates': ['authenticated artifact download/capture', 'Apple CMS trust verification',
-                               'macOS signing executor and temporary keychain lifecycle'],
+        'unverifiedAcceptance': ['genuine Apple CMS/certificate activation', 'physical iPhone installation'],
+        'executorImplemented': True,
     }
 
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument('operation', choices=('plan', 'preflight'))
+    parser.add_argument('operation', choices=('plan', 'preflight', 'sign'))
     parser.add_argument('--fixture', type=Path)
     args = parser.parse_args()
-    if args.operation == 'preflight':
-        raise ValueError('Apple signing executor unavailable; no credential access permitted')
+    if args.operation in ('preflight', 'sign'):
+        import os
+        from ios_signing import configuration, execute
+        configuration(os.environ)
+        if args.operation == 'sign':
+            execute(os.environ)
+        print('Protected iOS signing configuration verified')
+        return
     require(args.fixture is not None, 'Local decoded fixture required')
     fixture = json.loads(args.fixture.read_text(encoding='utf-8-sig'))
     result = signing_plan(**fixture, now=datetime.now(timezone.utc))
@@ -66,7 +72,7 @@ def main():
 if __name__ == '__main__':
     try:
         main()
-    except (ValueError, OSError):
+    except Exception:
         print('Apple QA signing blocked: verified artifact/CMS and isolated signing executor required',
               file=sys.stderr)
         sys.exit(1)

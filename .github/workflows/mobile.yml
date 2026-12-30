@@ -7,9 +7,24 @@ on:
 permissions:
   contents: read
 jobs:
+  ios_change_scope:
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      compile: ${{ steps.scope.outputs.compile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: scope
+        run: python3 -I -B scripts/native/ios-ci-scope.py
   ios_pr3_simulator:
+    needs: ios_change_scope
     name: Reviewed PR3 iOS Simulator
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    if: ${{ needs.ios_change_scope.outputs.compile == 'true' && github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
     runs-on: macos-26
     timeout-minutes: 100
     permissions:
@@ -59,8 +74,9 @@ jobs:
           retention-days: 1
           archive: true
   ios_pr3_device:
+    needs: ios_change_scope
     name: Reviewed PR3 iOS Device
-    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    if: ${{ needs.ios_change_scope.outputs.compile == 'true' && github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
     runs-on: macos-26
     timeout-minutes: 100
     permissions:
@@ -137,6 +153,8 @@ jobs:
       - run: pnpm --filter @tnyx/mobile test
       - run: node --test scripts/mobile/tests/*.test.mjs
       - run: python3 -I -B scripts/native/verify_apk_test.py
+      - name: Validate native compiler and signing contracts without credentials
+        run: python3 -B -m unittest discover -s scripts/native -p '*test.py' -q
       - run: pnpm format:check
       - name: Bind validated repository Expo variables
         id: identity

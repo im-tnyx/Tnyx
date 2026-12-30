@@ -98,3 +98,18 @@ test('iOS source races and behind-main source are rejected', () => {
     ),
   );
 });
+test('explicit Apple activation requires the main device contract', () => {
+  assert.throws(() => admitIos({ ...env, QA_IOS_SIGN: 'true' }, api));
+  const device = {
+    ...env,
+    QA_IOS_TARGET: 'device',
+    QA_SOURCE: 'main',
+    QA_SIGNING: 'persistent-test',
+    QA_PR_NUMBER: '',
+    QA_EXPECTED_SHA: '',
+    QA_IOS_SIGN: 'true',
+  };
+  assert.equal(admitIos(device, api).source, 'main');
+  assert.throws(() => admitIos({ ...device, QA_SOURCE: 'pr' }, api));
+  assert.throws(() => admitIos({ ...device, QA_IOS_TARGET: 'simulator' }, api));
+});
