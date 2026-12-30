@@ -58,6 +58,9 @@ class CompilerTests(unittest.TestCase):
         self.calls.append(args)
         if args[:2] == ['xcodebuild','-version']:
             return XCODE_VERSION
+        if args[:3] == ['xcrun','simctl','io']:
+            Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\nfixture')
+            return ''
         if args[:1] == ['xcrun']:
             return SDK_VERSION
         if 'init' in args:
@@ -85,6 +88,8 @@ class CompilerTests(unittest.TestCase):
             return 'v24.22.3'
         if args == ['ruby','--version']:
             return 'ruby fixture'
+        if args[:3] == ['xcrun','simctl','io']:
+            Path(args[-1]).write_bytes(b'\x89PNG\r\n\x1a\nfixture')
         if args[:2] == ['/bin/ps','-p']:
             return '/tmp/TNYXPreview.app/TNYXPreview'
         return ''

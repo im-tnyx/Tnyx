@@ -212,7 +212,7 @@ def main():
     artifact = receipt = original_error = launch_error = None
     try:
         artifact, receipt = compile_app(admitted, work, run=commands, revalidate=revalidate,
-            simulator_smoke=admitted.get('executionMode') == 'reviewed-pr-ci', report=report)
+            simulator_smoke=admitted.get('executionMode') == 'reviewed-pr-ci' and admitted['target'] == 'simulator', report=report)
         diagnostic['nativeCompilation'] = 'completed'
         diagnostic['appCapture'] = 'verified-unsigned-candidate'
         diagnostic['simulatorLaunch'] = receipt['simulator']['status']

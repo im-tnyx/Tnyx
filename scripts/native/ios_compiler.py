@@ -277,7 +277,16 @@ def compile_app(admitted, work, *, run, revalidate, system=None, simulator_smoke
                 process = run(['/bin/ps','-p',str(pid),'-o','comm='],cwd=work,capture=True,timeout=15)
                 require(Path(process).name == info['CFBundleExecutable'],
                         'Simulator process liveness mismatch')
-                smoke={'status':'LAUNCHED','udid':udid,'launchReceipt':launch,
+                current_stage = 'simulator-screenshot'
+                report(current_stage)
+                run(['xcrun','simctl','io',udid,'screenshot',str(artifact / 'simulator.png')],
+                    cwd=work,timeout=30)
+                screenshot = artifact / 'simulator.png'
+                require(screenshot.is_file() and 8 <= screenshot.stat().st_size <= 16 * 1024**2,
+                        'Invalid simulator screenshot')
+                with screenshot.open('rb') as image:
+                    require(image.read(8) == b'\x89PNG\r\n\x1a\n', 'Invalid simulator screenshot')
+                smoke={'screenshotSha256':digest(screenshot),'status':'LAUNCHED','udid':udid,'launchReceipt':launch,
                        'processLiveness':'VERIFIED','pid':pid,'functionalAcceptance':False}
             except Exception as exc:
                 failure = simulator_error(current_stage, exc)

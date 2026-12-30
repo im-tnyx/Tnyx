@@ -32,7 +32,8 @@ def build_plan(admission):
     if candidate:
         require(admission['trustedWorkflowRevision'] == admission['head']
                 and admission.get('source') == 'pr' and admission.get('prNumber') == '3'
-                and admission['target'] == 'simulator', 'Candidate CI cannot authorize signing/device')
+                and admission.get('signing') == ('none' if admission['target'] == 'device' else 'ephemeral'),
+                'Candidate CI cannot authorize signing')
     else:
         require(admission['trustedWorkflowRevision'] == admission['base'], 'Executor must be trusted main')
     require(re.fullmatch('[1-9][0-9]{0,15}', admission.get('runId', '')) is not None
@@ -46,12 +47,12 @@ def build_plan(admission):
         require(re.fullmatch('[1-9][0-9]*', admission.get('prNumber', '')) is not None
                 and admission['head'] != admission['base'], 'Invalid PR selection')
     device = admission['target'] == 'device'
-    require(admission.get('signing') == ('persistent-test' if device else 'ephemeral'), 'Wrong signing mode')
-    require(not device or admission['source'] == 'main', 'Device signing requires main')
+    require(admission.get('signing') == ('none' if candidate and device else 'persistent-test' if device else 'ephemeral'), 'Wrong signing mode')
+    require(not device or candidate or admission['source'] == 'main', 'Device signing requires main')
     sdk = 'iphoneos' if device else 'iphonesimulator'
     return {
         'schemaVersion': 1, 'admission': admission, 'bundleIdentifier': BUNDLE_ID,
-        'artifactKind': 'ios-device-signing-input' if device else 'ios-simulator-app',
+        'artifactKind': 'ios-device-unsigned-candidate' if candidate and device else 'ios-device-signing-input' if device else 'ios-simulator-app',
         'executionEnabled': False, 'compilerIsolation': 'disposable-hosted-job',
         'hostileCodeSandbox': False,
         'environment': {'TNYX_APP_VARIANT': 'qa', 'CI': '1', 'EXPO_NO_DOTENV': '1',

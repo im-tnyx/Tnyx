@@ -13,7 +13,8 @@ BASE = '76942b9b5e68b423799a848771a66af0e8423ebe'
 BRANCH = 'feat/mobile-preview-and-qa-builds'
 
 
-def admission(env, event, pr, current_main):
+def admission(env, event, pr, current_main, target="simulator"):
+    require(target in ("simulator", "device"), "Invalid ordinary CI target")
     require(env.get('GITHUB_REPOSITORY') == 'im-tnyx/Tnyx'
             and env.get('GITHUB_REPOSITORY_ID') == '1496080772'
             and env.get('GITHUB_EVENT_NAME') == 'pull_request'
@@ -32,7 +33,7 @@ def admission(env, event, pr, current_main):
     require(re.fullmatch('[a-f0-9]{40}', head) is not None and head == pr['head']['sha']
             and current_main == BASE and re.fullmatch('[1-9][0-9]{0,15}', env.get('GITHUB_RUN_ID', '')),
             'Exact reviewed CI revision changed')
-    return dict(platform='ios', target='simulator', source='pr', prNumber='3', signing='ephemeral',
+    return dict(platform='ios', target=target, source='pr', prNumber='3', signing='none' if target == 'device' else 'ephemeral',
                 head=head, base=BASE, trustedWorkflowRevision=head, executionMode='reviewed-pr-ci',
                 runId=env['GITHUB_RUN_ID'], runAttempt=1)
 
@@ -41,11 +42,12 @@ def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('operation',choices=('admit','verify'))
     parser.add_argument('--admission',type=Path,required=True)
+    parser.add_argument('--target',choices=('simulator','device'),default='simulator')
     args=parser.parse_args()
     def api(endpoint):
         return json.loads(subprocess.check_output(['gh','api','repos/im-tnyx/Tnyx/'+endpoint],timeout=30))
     event=json.loads(Path(os.environ['GITHUB_EVENT_PATH']).read_text())
-    selected=admission(os.environ,event,api('pulls/3'),api('branches/main')['commit']['sha'])
+    selected=admission(os.environ,event,api('pulls/3'),api('branches/main')['commit']['sha'], args.target)
     head=subprocess.check_output(['git','rev-parse','HEAD']).decode().strip()
     require(head == selected['head'], 'CI checked out generated merge ref or stale source')
     if args.operation == 'admit':

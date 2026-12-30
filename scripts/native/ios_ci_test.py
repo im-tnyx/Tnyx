@@ -24,6 +24,12 @@ class CITests(unittest.TestCase):
         build_plan(selected)
         with self.assertRaises(ValueError):build_plan(dict(selected,target='device'))
 
+    def test_device_candidate_never_signing_input(self):
+        selected=ci.admission(self.env,self.event,self.pr,ci.BASE,'device')
+        self.assertEqual(selected['signing'],'none')
+        self.assertEqual(build_plan(selected)['artifactKind'],'ios-device-unsigned-candidate')
+        with self.assertRaises(ValueError):build_plan(dict(selected,signing='persistent-test'))
+
     def test_fork_wrong_pr_branch_base_and_source_drift_rejected(self):
         for key,value in [('number',4),('state','closed')]:
             wrong=copy.deepcopy(self.pr);wrong[key]=value
