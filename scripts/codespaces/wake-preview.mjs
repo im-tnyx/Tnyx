@@ -16,7 +16,7 @@ export function validateCodespace(space, name, id) {
     space.owner?.id !== 271889561
   ) {
     throw new Error(
-      'Set TANIX_PREVIEW_CODESPACE and TANIX_PREVIEW_CODESPACE_ID to a dedicated owner Tnyx Codespace',
+      'Set TNYX_PREVIEW_CODESPACE and TNYX_PREVIEW_CODESPACE_ID to a dedicated owner Tnyx Codespace',
     );
   }
 }

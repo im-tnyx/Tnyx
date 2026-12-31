@@ -10,6 +10,23 @@ import { requireManualCardCompatibility } from '../publication-coordination.mjs'
 
 const main = '1'.repeat(40),
   head = '2'.repeat(40);
+
+test('Codespaces workflow and Stop CLI consume the canonical identity variables', () => {
+  const workflow = readFileSync(
+    new URL('../../../.github/workflows/expo-pr-preview.yml', import.meta.url),
+    'utf8',
+  );
+  const stop = readFileSync(
+    new URL('../../codespaces/stop-preview.mjs', import.meta.url),
+    'utf8',
+  );
+  for (const suffix of ['', '_ID']) {
+    const name = `TNYX_PREVIEW_CODESPACE${suffix}`;
+    assert.ok(workflow.includes(`vars.${name}`));
+    assert.ok(workflow.includes(`${name}:`));
+    assert.ok(stop.includes(`process.env.${name}`));
+  }
+});
 const project = {
   EXPO_OWNER: 'test-owner',
   EXPO_SLUG: 'test-app',

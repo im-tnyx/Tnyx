@@ -7,7 +7,7 @@
 | Owner authority / scope | Local isolation implementation, credential-free synthetic experiments, local Docker and independent reviews. No remote Codespace lifecycle, credentialed Expo operation, public port, workflow activation, staging/commit/push/merge or policy change. |
 | Observed base / head | `8d775806d392fbc4d098f3d41c0119fbed423940` / `cf9d8c335e1f5df81d2fe1740e2f21b0093ef9d2`, branch `feat/mobile-preview-and-qa-builds`, Open/Draft PR3, 10 commits/55 published paths |
 | Context / development / publication / security | Starting21-path manifest raw bytes verified. Latest published signature GitHub valid. New local prototype only; authenticated transport and actual Metro remain unverified. |
-| Local workspace / competing writes | Owner LocalCloud `workspaces/Tnyx`; Codex `/root` sole writer; separate read-only reviewers. Native candidate preserved, only `.ai/current.md` intentionally updated among its21paths. |
+| Local workspace / competing writes | Owner TNYX checkout; Codex `/root` sole writer; separate read-only reviewers. Native candidate preserved, only `.ai/current.md` intentionally updated among its21paths. |
 | Current / pending work | Synthetic controller/runtime/tests and real local Docker evidence complete. Secure Expo Go transport blocked; actual Metro, WS/manifest/bundle/assets/device/remote proof not run. |
 
 ## Requirement and expected outcome

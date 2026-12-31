@@ -4,6 +4,8 @@ This runbook is for **after normal protected PR3 merge**, with separate Owner au
 
 ## 1. Verify the landed control plane
 
+Before any operation on the delivered workflow, including Stop and emergency Stop, configure protected environment `codespaces-trusted` variables `TNYX_PREVIEW_CODESPACE` and `TNYX_PREVIEW_CODESPACE_ID` from the independently verified dedicated Codespace name and immutable numeric ID. These are public identity pins. Provision the new names before delivery if an existing session could require Stop. Retain existing variable configuration until old trusted callers and in-flight operations have been retired; separately verify the new names on the legitimately delivered main workflow before removing obsolete entries. Keep Live disabled during the transition. Missing or incorrect pins fail admission. This procedure does not change environment settings automatically.
+
 Use only `im-tnyx/Tnyx` (1496080772), dedicated preview `orange-guide-69j74gg74vjpf5r9v` (55382543), Owner271889561. Exclude the editing Codespace. Record its initial state, immutable identity, installed versions, Docker capability, root/sudo access and protected-storage ownership. No arbitrary PR script receives root. Keep the existing editing workspace untouched.
 
 On an external authenticated operator, read current main and the merged PR3 revision, GitHub verified signature and tree. In a fresh root-owned checkout of that exact landed main, verify HEAD, origin/main and the signature using a separately provisioned public signer trust file. Keep checkout and `.git` root-owned0700, with no replaceable ancestor. The installer accepts SSH allowed-signers or an OpenPGP keyring; use the actual landed commit's signature format and independently established signer. Do not invent a signer, disable verification or install an unmerged candidate. The repository is currently public; credential-free source preparation fails closed if anonymous source access later becomes unavailable.
@@ -72,7 +74,7 @@ cmp "$proof_dir/Dockerfile" /opt/tnyx-control/live-control.Dockerfile
 
 ## 4. Run the separately approved credential-free hosted proof
 
-Set `CODESPACES_TRUSTED_DELIVERED=true` only after verified installation. Keep `CODESPACES_LIVE_ENABLED` absent/false. Protected `codespaces-trusted` configuration contains the existing operator CODESPACES_TOKEN and exact TANIX_PREVIEW_CODESPACE/name and ID. Do not expose it to workers. No settings are changed by this runbook automatically.
+Set `CODESPACES_TRUSTED_DELIVERED=true` only after verified installation. Keep `CODESPACES_LIVE_ENABLED` absent/false. Protected `codespaces-trusted` configuration contains the existing operator CODESPACES_TOKEN and exact TNYX_PREVIEW_CODESPACE/name and ID. Do not expose it to workers. No settings are changed by this runbook automatically.
 
 With the already-running verified target and a maximum20minute Owner approval, dispatch **TNYX EXPO PREVIEW / codespaces_proof** from current main. It does not wake a Codespace. It authenticates the run/Owner/artifact and consumes the request once. The fixed proof is capped at the earlier of request expiry or300seconds. It exercises Docker UID separation/ledger denial, Stop/repeated Stop, expiry, revocation, hung worker, controller exit and unexpected watchdog-process crash/restart. It uses no private app source, Expo login, tunnel, account state or public port. Preserve actual logs, run/attempt, control provenance, cleanup and initial-state restoration evidence. A failure blocks activation; do not blindly retry.
 

@@ -30,7 +30,7 @@ No complete supported credential-separated private Expo Go transport has been es
 
 ## Handoff
 
-Preserve `TANIX_PREVIEW_CODESPACE`, `TANIX_PREVIEW_CODESPACE_ID`, `CODESPACES_TOKEN` and `codespaces-trusted`. The intended future workflow remains `TNYX EXPO PREVIEW` with the five specified operations. Existing hosted workflows are unchanged in this task. `PR3-CODESPACE-LIVE-INTEGRATION-01` must complete supported transport, real immutable-source Metro execution, authenticated routing and remote capability validation under separate authority. Current local controller is not a production or remote deployment service.
+Preserve `TNYX_PREVIEW_CODESPACE`, `TNYX_PREVIEW_CODESPACE_ID`, `CODESPACES_TOKEN` and `codespaces-trusted`. The intended future workflow remains `TNYX EXPO PREVIEW` with the five specified operations. Existing hosted workflows are unchanged in this task. `PR3-CODESPACE-LIVE-INTEGRATION-01` must complete supported transport, real immutable-source Metro execution, authenticated routing and remote capability validation under separate authority. Current local controller is not a production or remote deployment service.
 
 ## Hybrid Live controller offline candidate
 

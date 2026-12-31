@@ -66,8 +66,8 @@ if (
       }
     };
     const result = await stopDedicatedPreview(
-      process.env.TANIX_PREVIEW_CODESPACE,
-      process.env.TANIX_PREVIEW_CODESPACE_ID,
+      process.env.TNYX_PREVIEW_CODESPACE,
+      process.env.TNYX_PREVIEW_CODESPACE_ID,
       api,
     );
     console.log(

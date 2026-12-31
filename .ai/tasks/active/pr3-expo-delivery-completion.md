@@ -6,4 +6,4 @@ Three primary interfaces cover Expo previews, native builds and mobile CI. OTA r
 
 The approved acceptance sequence follows legitimate protected merge. Verify the landing main publication, use the next genuine eligible PR for Draft then Ready updates, check main card coexistence on devices, and verify actual completed Android and iOS Simulator cloud artifacts. See the [activation procedure](../../../docs/development/mobile-builds.md). Codespaces activation, Android/iOS device evidence, Apple enrollment/signing and normal required governance retain their existing gates. No additional infrastructure PR or merge is authorized. Next pre-publication step is the signed non-force PR3 update after independent reviews and successful credential-free regressions. Read back hosted CI and the authentic integrity check.
 
-Evidence directory: `G:/LocalCloud/storage/evidence/Tnyx/PR3-EXPO-DELIVERY-COMPLETION-01`.
+Evidence directory: external evidence ID `PR3-EXPO-DELIVERY-COMPLETION-01`.

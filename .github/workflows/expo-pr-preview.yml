@@ -109,8 +109,8 @@ jobs:
           OPERATION: ${{ inputs.operation }}
           DELIVERED: ${{ vars.CODESPACES_TRUSTED_DELIVERED }}
           LIVE: ${{ vars.CODESPACES_LIVE_ENABLED }}
-          SPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
-          SPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
+          SPACE: ${{ vars.TNYX_PREVIEW_CODESPACE }}
+          SPACE_ID: ${{ vars.TNYX_PREVIEW_CODESPACE_ID }}
         run: |
           test "$SPACE" = orange-guide-69j74gg74vjpf5r9v
           test "$SPACE_ID" = 55382543
@@ -141,8 +141,8 @@ jobs:
         if: inputs.operation == 'codespaces_live'
         env:
           GH_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
-          TANIX_PREVIEW_CODESPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
-          TANIX_PREVIEW_CODESPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
+          TNYX_PREVIEW_CODESPACE: ${{ vars.TNYX_PREVIEW_CODESPACE }}
+          TNYX_PREVIEW_CODESPACE_ID: ${{ vars.TNYX_PREVIEW_CODESPACE_ID }}
         run: |
           node --input-type=module <<'JS'
           import { ensureDedicatedPreviewAvailable } from './scripts/codespaces/wake-preview.mjs';
@@ -151,8 +151,8 @@ jobs:
             const value = capture('gh', ['api', '--method', method, path], {timeout:15000});
             return method === 'GET' ? JSON.parse(value) : null;
           };
-          await ensureDedicatedPreviewAvailable(process.env.TANIX_PREVIEW_CODESPACE,
-            process.env.TANIX_PREVIEW_CODESPACE_ID, api);
+          await ensureDedicatedPreviewAvailable(process.env.TNYX_PREVIEW_CODESPACE,
+            process.env.TNYX_PREVIEW_CODESPACE_ID, api);
           JS
       - name: Create bounded public operation envelope
         if: inputs.operation != 'codespaces_emergency_stop'
@@ -231,8 +231,8 @@ jobs:
         if: inputs.operation == 'codespaces_stop' || inputs.operation == 'codespaces_emergency_stop'
         env:
           GH_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
-          TANIX_PREVIEW_CODESPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
-          TANIX_PREVIEW_CODESPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
+          TNYX_PREVIEW_CODESPACE: ${{ vars.TNYX_PREVIEW_CODESPACE }}
+          TNYX_PREVIEW_CODESPACE_ID: ${{ vars.TNYX_PREVIEW_CODESPACE_ID }}
         run: node scripts/codespaces/stop-preview.mjs
       - name: Record emergency shutdown boundary
         if: inputs.operation == 'codespaces_emergency_stop'

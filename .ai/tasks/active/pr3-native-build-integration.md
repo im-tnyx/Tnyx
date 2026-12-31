@@ -8,7 +8,7 @@
 | Observed base / head | Published HEAD `cf9d8c335e1f5df81d2fe1740e2f21b0093ef9d2`; main `8d775806d392fbc4d098f3d41c0119fbed423940`; branch `feat/mobile-preview-and-qa-builds` |
 | Repository / PR | `im-tnyx/Tnyx`, ID `1496080772`, [Open/Draft PR3](https://github.com/im-tnyx/Tnyx/pull/3), 10 commits and 55 published changed paths. Latest published SSH signature GitHub verified `valid`. |
 | Context / development / publication / security | Prior acceptance verified and preserved. Current local candidate unpublished. Hosted trusted-main acceptance and normal governance delivery remain separate gates. |
-| Local workspace / competing writes | Owner LocalCloud `workspaces/Tnyx`. Codex `/root` sole writer; three separate read-only reviewers. Starting exactly 10 expected uncommitted paths, no staged/deleted paths; original external acceptance evidence preserved. |
+| Local workspace / competing writes | Owner TNYX checkout. Codex `/root` sole writer; three separate read-only reviewers. Starting exactly 10 expected uncommitted paths, no staged/deleted paths; original external acceptance evidence preserved. |
 | Current / pending work | Local integration, final frozen-runner build, full regressions, live scenarios, synthetic protected-signing and three independent final reviews complete. Candidate remains unpublished. Hosted/default-main/capacity/license/service/Environment and device acceptance remain separate gates. |
 
 ## Requirement and expected outcome
