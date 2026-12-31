@@ -205,6 +205,10 @@ class TrustedController:
             return record
 
     def live(self, selected, grant_id, *, expected_generation=None, observer=False):
+        if observer and expected_generation is None:
+            raise ControllerError('Running observer requires exact generation')
+        if observer:
+            return self._observe_running(selected, grant_id, expected_generation)
         arrival = self.ledger.session(self.workspace)
         arrival_epoch = 0 if arrival is None else arrival[1].get('stopEpoch')
         try:
@@ -224,8 +228,6 @@ class TrustedController:
                 raise ControllerError('Failed worker termination requires reconciliation')
             if expected_generation is not None and expected_generation != record['generation']:
                 raise ControllerError('Stale generation')
-            if observer and record['state'] != 'RUNNING':
-                raise ControllerError('Observer cannot start a session')
             if record['state'] == 'RUNNING':
                 if (record['boot'] == self.boot and record['selected'] == selected
                         and record['grantId'] == grant_id):
@@ -246,11 +248,9 @@ class TrustedController:
                         self._terminate(revision, record, revoke=True)
                         raise
                     return record
-                if observer:
-                    raise ControllerError('Observer cannot replace authorization')
                 self._terminate(revision, record, revoke=False)
                 raise ControllerError('Explicit Live replacement requires a new request')
-            if record['state'] != 'STOPPED' or observer:
+            if record['state'] != 'STOPPED':
                 raise ControllerError('Prior generation requires recovery')
             generation = uuid.uuid4().hex
             self._check(grant_id, selected, generation)
@@ -258,7 +258,8 @@ class TrustedController:
             if self.stop_requested.is_set():
                 raise ControllerError('Stop requested before worker startup')
             record.update(state='STARTING', generation=generation, grantId=grant_id,
-                          selected=dict(selected), boot=self.boot, leaseUntil=None,
+                          selected=dict(selected), boot=self.boot,
+                          leaseUntil=(self.clock() + timedelta(seconds=120)).isoformat(),
                           workerIdentity=None)
             revision = self._save(revision, record)
             try:
@@ -276,6 +277,8 @@ class TrustedController:
                 self._check(grant_id, selected, generation)
                 if self.stop_requested.is_set() or self.ledger.bound_generation(grant_id) != generation:
                     raise ControllerError('Startup authorization changed during health')
+                if self.clock() >= datetime.fromisoformat(record['leaseUntil']):
+                    raise ControllerError('Bounded startup lease expired')
                 record['state'] = 'RUNNING'
                 record['leaseUntil'] = (self.clock() + timedelta(seconds=120)).isoformat()
                 self._save(revision, record)
@@ -283,6 +286,51 @@ class TrustedController:
             except BaseException:
                 self._terminate(revision, record, revoke=True)
                 raise
+
+    def _observe_running(self, selected, grant_id, generation):
+        """Validate a running generation without holding flock across network I/O.
+
+        The watchdog remains free to validate/renew its lease. Stop and replacement
+        fence the final readback; a failed old observation never stops a newer one.
+        """
+        try:
+            if self.supervisor is None:
+                raise ControllerError('Independent watchdog supervision unavailable')
+            self.supervisor.require_ready()
+            with self._exclusive():
+                _, record = self._state()
+                if (record['state'] != 'RUNNING' or record['generation'] != generation
+                        or record['grantId'] != grant_id or record['selected'] != selected):
+                    raise ControllerError('Observer requires exact running authorization')
+                snapshot = dict(record)
+            self._check(grant_id, selected, generation)
+            if (self.ledger.bound_generation(grant_id) != generation
+                    or self.backend.identity(generation, selected) != snapshot['workerIdentity']
+                    or not self.backend.healthy(generation, selected)):
+                raise ControllerError('Observed worker identity or health changed')
+            self._check(grant_id, selected, generation)
+            self.supervisor.require_ready()
+            with self._exclusive():
+                _, current = self._state()
+                if (any(current.get(k) != snapshot.get(k) for k in
+                        ('state','generation','grantId','selected','boot','stopEpoch','workerIdentity'))
+                        or current['leaseUntil'] is None
+                        or self.clock() >= datetime.fromisoformat(current['leaseUntil'])
+                        or self.ledger.bound_generation(grant_id) != generation):
+                    raise ControllerError('Running session changed during observation')
+                grant = self.ledger.read(grant_id)
+                if grant is None:
+                    raise ControllerError('Observed authorization missing')
+                validate_grant(grant, grant['inputs'], generation,
+                               self.ledger.observe_time(self.clock()), self.ledger.epoch)
+                return current
+        except BaseException:
+            with self._exclusive():
+                revision, current = self._state()
+                if (current['state'] == 'RUNNING' and current['generation'] == generation
+                        and current['grantId'] == grant_id):
+                    self._terminate(revision, current, revoke=True)
+            raise
 
     def stop(self):
         self.stop_requested.set()
@@ -294,6 +342,42 @@ class TrustedController:
             if str(error) != 'Controller operation lock unavailable':
                 raise
             return self._emergency_stop()
+
+    def _observe_starting_writer(self):
+        """Observe a starting writer only within its existing fixed lease.
+
+        No lease renewal, source adoption, worker start or session mutation occurs.
+        If a crashed writer releases flock, normal watchdog recovery still stops it.
+        """
+        current = self.ledger.session(self.workspace)
+        if current is None:
+            raise ControllerError('Missing startup ownership')
+        record = current[1]
+        now = self.ledger.observe_time(self.clock())
+        if (record.get('state') != 'STARTING' or record.get('leaseUntil') is None
+                or not 0 < (datetime.fromisoformat(record['leaseUntil']) - now).total_seconds() <= 120):
+            raise ControllerError('Startup lease unavailable')
+        # The active writer performs the full sealed-input probe before and
+        # after startup/health. Do not spend the watchdog's remaining tick
+        # budget hashing the dependency tree while that writer holds flock.
+        grant = self.ledger.read(record['grantId'])
+        if grant is None:
+            raise ControllerError('Missing startup authorization')
+        admitted = grant['inputs']
+        keys = ('repositoryId','pr','head','base','archiveSha256','lockSha256')
+        if (record['selected'] != {key:admitted.get(key) for key in keys}
+                or admitted.get('workspace') != self.workspace
+                or not self.backend.matches_probe(self.probe, admitted)):
+            raise ControllerError('Busy writer source binding changed')
+        validate_grant(grant, admitted, record['generation'], now, self.ledger.epoch)
+        if self.ledger.bound_generation(record['grantId']) != record['generation']:
+            raise ControllerError('Startup authorization changed')
+        exists = self.backend.exists(record['generation'], record['selected'])
+        if exists:
+            identity = self.backend.identity(record['generation'], record['selected'])
+            if record.get('workerIdentity') not in (None, identity):
+                raise ControllerError('Startup worker identity changed')
+        return record
 
     def watchdog_once(self):
         """One independently scheduled poll; supervisor must enforce <=60s cadence."""
@@ -325,4 +409,8 @@ class TrustedController:
         except ControllerError as error:
             if str(error) != 'Controller operation lock unavailable':
                 raise
+            try:
+                return self._observe_starting_writer()
+            except Exception:
+                pass
             return self._emergency_stop()

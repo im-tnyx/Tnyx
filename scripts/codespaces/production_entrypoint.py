@@ -10,7 +10,7 @@ import re
 from datetime import datetime, timezone
 from expo_worker import DockerWorkerStop
 from github_remote import TARGET
-from owner_authorization import OwnerAuthorizationAdapter
+from owner_authorization import OwnerAuthorizationAdapter, SoloOwnerAuthorizationAdapter
 from process_runtime import ProcessRuntime
 from watchdog import WatchdogService, run_monitored
 from protected_install import InstallError, read_protected_json, require_existing_ledger
@@ -113,7 +113,7 @@ class ProductionEntrypoint:
                     self.controller.supervisor.require_ready()
                     return {'operation': operation, 'status': 'READY'}
                 if operation == 'issue':
-                    if set(request) != {'grant', 'decision'} or type(self.authorize) is not OwnerAuthorizationAdapter:
+                    if set(request) != {'grant', 'decision'} or type(self.authorize) not in (OwnerAuthorizationAdapter, SoloOwnerAuthorizationAdapter):
                         raise EntrypointError('Authenticated Owner decision unavailable')
                     if (type(request['grant']) is not dict
                             or type(request['grant'].get('inputs')) is not dict

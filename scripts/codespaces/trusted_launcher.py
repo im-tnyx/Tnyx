@@ -67,16 +67,59 @@ def launch(root, authority, operation):
     authority = protected(authority, mode=0o700, directory=True)
     if root == authority or root in authority.parents or authority in root.parents:
         raise LauncherError('Independent approval location required')
+    if operation.startswith('transport-'):
+        # Root-owned installation is populated only from verified landed main.
+        # Runtime independently authenticates the exact workflow dispatch artifact.
+        deployment=read_json(root/'deployment.json')
+        expected=read_json(root/'manifest.json')
+        names={name+'.py' for name in ('production_entrypoint','protected_install','trusted_admission',
+            'local_session','trusted_controller','trusted_source','trust_ledger','owner_authorization',
+            'expo_worker','remote_stop','github_remote','process_runtime','watchdog','supervision',
+            'launcher_proof','live_runtime','live_deployment','live_proof')}
+        if set(expected)!=names or deployment['modules']!=expected or deployment['launcherSha256']!=digest(executable):
+            raise LauncherError('Landed main control closure required')
+        closure=hashlib.sha256(''.join(k+':'+expected[k]+'\n' for k in sorted(expected)).encode()).hexdigest()
+        release=protected(root/'releases'/closure,mode=0o700,directory=True)
+        pointer = root/'current'
+        if (not pointer.is_symlink() or pointer.lstat().st_uid != 0
+                or os.readlink(pointer) != 'releases/'+closure
+                or {p.name for p in release.iterdir()} != names
+                or deployment.get('releaseDigest') != closure):
+            raise LauncherError('Installed release pointer or provenance changed')
+        for name,value in expected.items():
+            if digest(protected(release/name,mode=0o500))!=value:
+                raise LauncherError('Installed runtime changed')
+        sys.path.insert(0,str(release))
+        from live_runtime import dispatch
+        action=operation.removeprefix('transport-')
+        request=None
+        if action not in ('watchdog','health'):
+            raw=sys.stdin.buffer.read(65537)
+            if len(raw)>65536:raise LauncherError('Operation request too large')
+            request=json.loads(raw)
+        return dispatch(root,action,request)
     approval = read_json(authority / 'authorization.json')
+    if type(approval) is not dict:
+        raise LauncherError('Protected authorization object required')
     fields = {'repositoryId', 'ownerId', 'reviewerId', 'head', 'base',
               'candidateSha256', 'artifactSha256', 'launcherSha256', 'releaseDigest',
               'configSha256', 'operations', 'issuedAt', 'expiresAt', 'revoked',
               'codespaceId', 'workspace'}
+    # v2 is an explicit root-provisioned Owner policy, never a fabricated human
+    # reviewer. This still permits only disabled-Live operations below.
+    solo = type(approval) is dict and approval.get('policyVersion') == 'solo-owner-v2'
+    if solo:
+        fields = (fields - {'reviewerId'}) | {'policyVersion', 'ownerDecisionId', 'advisorySha256'}
+    reviewer_valid = (solo and isinstance(approval.get('ownerDecisionId'), str)
+        and re.fullmatch(r'[a-f0-9]{32}', approval['ownerDecisionId']) is not None
+        and isinstance(approval.get('advisorySha256'), str)
+        and re.fullmatch(r'[a-f0-9]{64}', approval['advisorySha256']) is not None) or (
+        not solo and type(approval.get('reviewerId')) is int
+        and approval['reviewerId'] > 0 and approval['reviewerId'] != 271889561)
     if (type(approval) is not dict or set(approval) != fields
             or type(approval['repositoryId']) is not int or approval['repositoryId'] != 1496080772
             or type(approval['ownerId']) is not int or approval['ownerId'] != 271889561
-            or type(approval['reviewerId']) is not int
-            or approval['reviewerId'] <= 0 or approval['reviewerId'] == approval['ownerId']
+            or not reviewer_valid
             or type(approval['codespaceId']) is not int or approval['codespaceId'] != 55382543
             or approval['workspace'] != 'orange-guide-69j74gg74vjpf5r9v'
             or approval['revoked'] is not False
@@ -111,7 +154,7 @@ def launch(root, authority, operation):
         'production_entrypoint', 'protected_install', 'trusted_admission', 'local_session',
         'trusted_controller', 'trusted_source', 'trust_ledger', 'owner_authorization',
         'expo_worker', 'remote_stop', 'github_remote', 'process_runtime', 'watchdog',
-        'supervision', 'launcher_proof')}
+        'supervision', 'launcher_proof', 'live_runtime', 'live_deployment', 'live_proof')}
     if (type(expected) is not dict or set(expected) != modules
             or any(not isinstance(v, str) or not re.fullmatch(r'[a-f0-9]{64}', v)
                    for v in expected.values())):

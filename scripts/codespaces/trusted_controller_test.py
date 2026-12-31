@@ -12,6 +12,7 @@ import tempfile
 import threading
 import unittest
 import uuid
+from unittest.mock import patch
 
 from expo_worker import ExpoDockerWorker, WorkerError, expo_command
 from owner_authorization import OwnerAuthorizationAdapter, reviewed_grant_digest, reviewed_inputs_digest
@@ -96,6 +97,138 @@ class ControllerTests(unittest.TestCase):
             self.live(unissued)
         with self.assertRaisesRegex(LedgerError, 'not authenticated'):
             self.issue(unissued, lambda _grant, _decision: False)
+
+    def test_separate_authenticated_observer_reuses_only_exact_running_generation(self):
+        active = self.live()
+        original_boot = active['boot']
+        observer = self.new_controller()
+        self.assertNotEqual(observer.boot, original_boot)
+        with self.assertRaises(ControllerError):
+            observer.live(selection(self.actual), self.record['grantId'], observer=True)
+        with self.assertRaises(ControllerError):
+            observer.live(selection(self.actual), self.record['grantId'], observer=True,
+                          expected_generation='f'*32)
+        reused = observer.live(selection(self.actual), self.record['grantId'], observer=True,
+                               expected_generation=active['generation'])
+        self.assertEqual(reused['generation'], active['generation'])
+        self.assertEqual(reused['boot'], original_boot)
+        self.assertEqual(len(self.backend.resources), 1)
+        observer.stop()
+        with self.assertRaises(ControllerError):
+            self.new_controller().live(selection(self.actual), self.record['grantId'], observer=True,
+                                       expected_generation=active['generation'])
+        self.assertFalse(self.backend.resources)
+
+    def test_new_creator_does_not_adopt_prior_process_session(self):
+        self.live()
+        with self.assertRaisesRegex(ControllerError, 'Explicit Live replacement'):
+            self.new_controller().live(selection(self.actual), self.record['grantId'])
+        self.assertFalse(self.backend.resources)
+
+    def test_watchdog_allows_bounded_startup_only_while_writer_holds_lock(self):
+        watcher = self.new_controller()
+        @contextmanager
+        def busy():
+            raise ControllerError('Controller operation lock unavailable')
+            yield
+        observed=[]
+        def during_start():
+            with patch.object(watcher,'_exclusive',busy):
+                observed.append(watcher.watchdog_once()['state'])
+        self.backend.on_start=during_start
+        active=self.live()
+        self.assertEqual(observed,['STARTING'])
+        self.assertEqual(active['state'],'RUNNING')
+        self.assertEqual(len(self.backend.resources),1)
+
+    def test_slow_startup_cannot_commit_after_its_fixed_deadline(self):
+        self.backend.on_start=lambda:setattr(self,'now',self.now+timedelta(seconds=121))
+        with self.assertRaisesRegex(ControllerError,'Bounded startup lease expired'):self.live()
+        self.assertFalse(self.backend.resources)
+        self.assertEqual(self.ledger.session('synthetic-space')[1]['state'],'STOPPED')
+
+    def test_real_concurrent_watchdog_does_not_kill_healthy_slow_startup(self):
+        ready,release=threading.Event(),threading.Event()
+        outcomes=[]
+        original=self.backend.healthy
+        def slow_health(generation,selected):
+            ready.set()
+            if not release.wait(18):raise ControllerError('Fixture health wait expired')
+            return original(generation,selected)
+        self.backend.healthy=slow_health
+        def start():
+            try:outcomes.append(self.live())
+            except BaseException as error:outcomes.append(error)
+        thread=threading.Thread(target=start)
+        thread.start()
+        try:
+            self.assertTrue(ready.wait(2))
+            self.assertEqual(self.new_controller().watchdog_once()['state'],'STARTING')
+        finally:
+            release.set();thread.join(4)
+        self.assertFalse(thread.is_alive())
+        self.assertEqual(len(outcomes),1)
+        if isinstance(outcomes[0],BaseException):raise outcomes[0]
+        self.assertEqual(outcomes[0]['state'],'RUNNING')
+        self.assertEqual(len(self.backend.resources),1)
+
+    def test_busy_observation_never_renews_lease_or_skips_revocation(self):
+        watcher=self.new_controller()
+        watcher.probe=lambda:(_ for _ in ()).throw(AssertionError('Contention must not rehash dependencies'))
+        observed=[]
+        def during_start():
+            before=self.ledger.session('synthetic-space')[1]['leaseUntil']
+            observed.append(watcher._observe_starting_writer())
+            self.assertEqual(observed[0]['leaseUntil'],before)
+            self.ledger.revoke(self.record['grantId'])
+            with self.assertRaises(ValueError):watcher._observe_starting_writer()
+        self.backend.on_start=during_start
+        with self.assertRaises(ValueError):self.live()
+        self.assertEqual(observed[0]['state'],'STARTING')
+        self.assertFalse(self.backend.resources)
+
+    def test_slow_running_observer_leaves_watchdog_free(self):
+        active=self.live()
+        ready,release=threading.Event(),threading.Event()
+        original=self.backend.healthy
+        def health(generation,selected):
+            if threading.current_thread().name=='observer-fixture':
+                ready.set()
+                if not release.wait(5):raise ControllerError('Observer fixture timeout')
+            return original(generation,selected)
+        self.backend.healthy=health
+        outcomes=[]
+        def observe():
+            try:outcomes.append(self.new_controller().live(selection(self.actual),self.record['grantId'],
+                expected_generation=active['generation'],observer=True))
+            except BaseException as error:outcomes.append(error)
+        thread=threading.Thread(target=observe,name='observer-fixture');thread.start()
+        try:
+            self.assertTrue(ready.wait(2))
+            self.assertEqual(self.new_controller().watchdog_once()['state'],'RUNNING')
+        finally:release.set();thread.join(3)
+        self.assertFalse(thread.is_alive())
+        if isinstance(outcomes[0],BaseException):raise outcomes[0]
+        self.assertEqual(outcomes[0]['generation'],active['generation'])
+
+    def test_failed_old_observer_cannot_stop_new_generation(self):
+        active=self.live()
+        observer=self.new_controller()
+        original=self.backend.healthy
+        fresh=grant(self.actual)
+        def replace(generation,selected):
+            self.backend.healthy=original
+            self.new_controller().stop()
+            self.issue(fresh)
+            self.new_controller().live(selection(self.actual),fresh['grantId'])
+            return True
+        self.backend.healthy=replace
+        with self.assertRaises(ValueError):observer.live(selection(self.actual),self.record['grantId'],
+            expected_generation=active['generation'],observer=True)
+        current=self.ledger.session('synthetic-space')[1]
+        self.assertEqual(current['state'],'RUNNING')
+        self.assertEqual(current['grantId'],fresh['grantId'])
+        self.assertNotEqual(current['generation'],active['generation'])
 
     def test_revocation_and_expiry_watchdog(self):
         self.live()

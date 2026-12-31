@@ -1,0 +1,17 @@
+# Trusted launcher
+
+The separately provisioned root-owned trusted_launcher.py is the executable trust anchor. Invoke a reviewed Python with -ISB from a clean trusted environment. Install the launcher as0500 outside the PR checkout. The Owner provisions a separate0700 authority directory and0600 authorization.json after independent review. Ownership enforces that boundary but does not authenticate a GitHub API run. Never generate approval from a PR artifact.
+
+The launcher verifies its own approved digest, the explicit operation, repository1496080772, Owner271889561, independent reviewer, dedicated target55382543/orange-guide-69j74gg74vjpf5r9v, finite20-minute validity and nonrevoked status. It hashes the nonexecuted candidate.tar, compares candidate metadata, validates the fifteen-module release closure and each executable hash, checks the atomic current pointer and approved control.json bytes, and only then imports installed code. Inputs over256MiB and protected JSON over16KiB are denied. Artifact-to-candidate correspondence is the independent review assertion, not an archive extraction check.
+
+Operations are recover, stop, health and synthetic-proof as explicitly approved. Approval may be reused until expiry. It is not single-use admission. Fresh interpreter per call prevents module cache reuse. Actual hosted identity and editing-space exclusion must be verified by the trusted external operator before remote invocation. Receipt strings cannot establish the actual host.
+
+The synthetic proof runs a fixed credential-free UID1000 sleep worker through existing controller and ledger contracts. A separate watchdog process writes a durable heartbeat and handles revocation. Parent identity and receipt expiry/revocation are checked during polling. The45-second proof deadline allows up to12seconds for cleanup. Worker and watchdog process groups are verified absent. Failed cleanup retains root-only /tmp/tnyx-proof-* records for a trusted recovery operator. The external20-minute proof timer remains independent. LOCAL_PROCESS_ONLY is not Docker deployment evidence.
+
+Credential-bearing Live stays disabled. The existing isolated protected_install.py command remains the separately trusted emergency Stop/recover route after launcher approval expiry. It still verifies installation, target, config and ledger. Do not bypass failed installation integrity to execute safety operations. Root recovery of unverified state needs an independently trusted operator.
+
+For a later20-minute hosted proof, independently pin launcher, release, image, complete candidate artifact, config and approval. Verify hooks, secret injection, platform identity and editing exclusion before approved start. Inspect actual Docker isolation, watchdog and worker permissions, failure containment and generation-specific authenticated teardown. Finish guest cleanup before external exact-target Stop. Restore initial Shutdown when applicable. No remote operation is authorized here.
+
+The minimal trusted-main bootstrap proposal is outside the repository in the task evidence. It requires separate scope, reviewed signed delivery and governance approval before it can install or invoke this launcher. No candidate-controlled privileged workflow, environment branch change or integrity exception is introduced.
+
+See the external PR3-TRUSTED-LAUNCHER-01 evidence for hashes, test results, review dispositions and remaining Owner decisions. Android and physical iPhone acceptance remain mandatory before PR #3 merge.

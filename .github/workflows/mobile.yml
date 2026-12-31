@@ -1,0 +1,306 @@
+name: TNYX MOBILE CI
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+permissions:
+  contents: read
+jobs:
+  android_pr3_qa:
+    name: Reviewed PR3 Android QA
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.before == '7210b75eabfdf0746c81e7a2a4d92b09d23426bd' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 120
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      # Owner explicitly accepted hosted SDK use in PR3-ANDROID-HOSTED-ACCEPTANCE-01.
+      ANDROID_SDK_LICENSE_ACCEPTED: android-sdk-license
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Admit exact reviewed ordinary Android PR candidate
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/android-ci.py admit
+      - name: Measure runner resources and reclaim unused host tools
+        run: python3 -I -B scripts/native/android-ci.py capacity
+      - name: Compile isolated dual-ABI APK and sign with disposable QA identity
+        id: compiler
+        run: python3 -I -B scripts/native/android-ci.py build
+      - name: Revalidate immutable PR source before ordinary artifact export
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/android-ci.py verify
+      - name: Upload independently inspected ordinary ephemeral QA APK
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-Android-QA-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          archive: true
+      - name: Preserve capacity and bounded Android diagnostics
+        if: ${{ !cancelled() }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-Android-diagnostics-${{ github.run_id }}
+          path: |
+            ${{ runner.temp }}/tnyx-android-pr3/runner-capacity.json
+            ${{ runner.temp }}/tnyx-android-pr3/hosted-capacity.json
+            ${{ runner.temp }}/tnyx-android-pr3/executor.log
+            ${{ runner.temp }}/tnyx-android-pr3/failure.json
+            ${{ runner.temp }}/tnyx-android-pr3/resource-budget.json
+            ${{ runner.temp }}/tnyx-android-pr3/precompile-capacity.json
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/memory-observation.json
+            ${{ runner.temp }}/tnyx-android-pr3/native-output/*/provenance.json
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/image-build.log
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/build.log
+            ${{ runner.temp }}/tnyx-android-pr3/native-work/*/execution-state.json
+          if-no-files-found: ignore
+          retention-days: 3
+          archive: true
+  ios_change_scope:
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      compile: ${{ steps.scope.outputs.compile }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+          fetch-depth: 0
+      - id: scope
+        run: python3 -I -B scripts/native/ios-ci-scope.py
+  ios_pr3_simulator:
+    needs: ios_change_scope
+    name: Reviewed PR3 iOS Simulator
+    if: ${{ needs.ios_change_scope.outputs.compile == 'true' && github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    runs-on: macos-26
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify exact event and current PR source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/ios-ci.py admit --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Compile and smoke-launch reviewed unsigned simulator app
+        id: compiler
+        run: python3 -I -B scripts/native/ios-build.py build --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Recheck immutable source before ordinary candidate artifact upload
+        id: verify_simulator_source
+        if: ${{ !cancelled() && steps.compiler.outputs.artifact_dir != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/ios-ci.py verify --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Upload ordinary unsigned candidate output (never signing input)
+        id: upload
+        if: ${{ !cancelled() && steps.verify_simulator_source.outcome == 'success' && steps.compiler.outputs.artifact_dir != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-iOS-simulator-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          archive: true
+      - name: Preserve bounded failure diagnostics
+        if: ${{ failure() && steps.compiler.outputs.logs_dir != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-iOS-failed-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.logs_dir }}/
+          retention-days: 1
+          archive: true
+  ios_pr3_device:
+    needs: ios_change_scope
+    name: Reviewed PR3 iOS Device
+    if: ${{ needs.ios_change_scope.outputs.compile == 'true' && github.event_name == 'pull_request' && github.event.action == 'synchronize' && github.repository_id == '1496080772' && github.event.pull_request.number == 3 && github.event.pull_request.head.repo.id == 1496080772 && github.event.pull_request.base.repo.id == 1496080772 && github.event.pull_request.head.ref == 'feat/mobile-preview-and-qa-builds' && github.event.pull_request.base.ref == 'main' && github.event.pull_request.base.sha == '76942b9b5e68b423799a848771a66af0e8423ebe' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 }}
+    runs-on: macos-26
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      pull-requests: read
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify exact event and current PR source
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/ios-ci.py admit --target device --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Compile reviewed unsigned device app
+        id: compiler
+        run: python3 -I -B scripts/native/ios-build.py build --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Recheck immutable source before ordinary candidate artifact upload
+        id: verify_simulator_source
+        if: ${{ !cancelled() && steps.compiler.outputs.artifact_dir != '' }}
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/ios-ci.py verify --target device --admission "$RUNNER_TEMP/ios-ci.json"
+      - name: Upload ordinary unsigned candidate output (never signing input)
+        id: upload
+        if: ${{ !cancelled() && steps.verify_simulator_source.outcome == 'success' && steps.compiler.outputs.artifact_dir != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-iOS-device-${{ github.event.pull_request.head.sha }}-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          archive: true
+      - name: Preserve bounded failure diagnostics
+        if: ${{ failure() && steps.compiler.outputs.logs_dir != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: PR3-iOS-device-failed-${{ github.run_id }}
+          path: ${{ steps.compiler.outputs.logs_dir }}/
+          retention-days: 1
+          archive: true
+  check:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    outputs:
+      expo_owner: ${{ steps.identity.outputs.owner }}
+      expo_slug: ${{ steps.identity.outputs.slug }}
+      project_id: ${{ steps.identity.outputs.project_id }}
+    env:
+      TNYX_APP_VARIANT: qa
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Enable pinned pnpm on PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/pnpm-bin"
+          corepack enable pnpm --install-directory "$RUNNER_TEMP/pnpm-bin"
+          echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
+      - run: pnpm install --frozen-lockfile --ignore-scripts
+      - run: pnpm lint
+      - run: pnpm typecheck
+      - run: pnpm --filter @tnyx/mobile test
+      - run: node --test scripts/mobile/tests/*.test.mjs
+      - run: python3 -I -B scripts/native/verify_apk_test.py
+      - name: Validate native compiler and signing contracts without credentials
+        run: python3 -B -m unittest discover -s scripts/native -p '*test.py' -q
+      - run: pnpm format:check
+      - name: Bind validated repository Expo variables
+        id: identity
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx'
+        env:
+          EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+          EXPO_SLUG: ${{ vars.EXPO_SLUG }}
+          EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+          EXPO_CARD_SLUG: ${{ vars.EXPO_CARD_SLUG }}
+          EAS_CARD_PROJECT_ID: ${{ vars.EAS_CARD_PROJECT_ID }}
+        run: node scripts/mobile/expo-identity.mjs emit-card
+      - name: Validate Android and iOS QA bundles
+        if: steps.identity.outputs.project_id == ''
+        working-directory: apps/mobile
+        env:
+          EXPO_OFFLINE: '1'
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: pnpm exec expo export --platform android --platform ios --max-workers 2 --output-dir "$RUNNER_TEMP/qa-bundles"
+      - name: Prepare main Expo Go Projects card without publishing credentials
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && steps.identity.outputs.project_id != ''
+        env:
+          TNYX_APP_VARIANT: preview
+          EXPO_OWNER: ${{ steps.identity.outputs.owner }}
+          EXPO_SLUG: ${{ steps.identity.outputs.slug }}
+          EAS_PROJECT_ID: ${{ steps.identity.outputs.project_id }}
+        run: node scripts/mobile/main-card.mjs prepare "${{ runner.temp }}/main-card"
+      - name: Upload prepared main Expo Go card artifact
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && steps.identity.outputs.project_id != ''
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tnyx-main-card-${{ github.sha }}
+          path: ${{ runner.temp }}/main-card
+          if-no-files-found: error
+          retention-days: 1
+
+  publish_main_card:
+    name: Publish main Expo Go Projects card
+    needs: check
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && needs.check.outputs.project_id != ''
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    environment: eas-preview-trusted
+    concurrency:
+      group: tnyx-expo-publication
+      cancel-in-progress: false
+    env:
+      EXPO_NO_TELEMETRY: '1'
+      EXPO_NO_DOTENV: '1'
+      EXPO_OWNER: ${{ needs.check.outputs.expo_owner }}
+      EXPO_SLUG: ${{ needs.check.outputs.expo_slug }}
+      EAS_PROJECT_ID: ${{ needs.check.outputs.project_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Enable pinned pnpm on PATH
+        run: |
+          mkdir -p "$RUNNER_TEMP/pnpm-bin"
+          corepack enable pnpm --install-directory "$RUNNER_TEMP/pnpm-bin"
+          echo "$RUNNER_TEMP/pnpm-bin" >> "$GITHUB_PATH"
+      - name: Skip obsolete main pushes before installation
+        id: current
+        run: node scripts/mobile/main-card.mjs check-stale
+      - name: Install locked app and EAS tooling without Expo token
+        if: steps.current.outputs.publish == 'true'
+        run: |
+          pnpm install --frozen-lockfile --ignore-scripts
+          npm ci --prefix .github/preview-eas-cli --ignore-scripts --no-audit --no-fund
+      - name: Download prepared main Expo Go card artifact
+        if: steps.current.outputs.publish == 'true'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          name: tnyx-main-card-${{ github.sha }}
+          path: ${{ runner.temp }}/main-card
+      - name: Publish and verify latest main Expo Go Projects card
+        if: steps.current.outputs.publish == 'true'
+        env:
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+        run: |
+          test -n "$EXPO_TOKEN"
+          node scripts/mobile/main-card.mjs publish "${{ runner.temp }}/main-card"

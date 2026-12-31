@@ -1,0 +1,61 @@
+# Local Codespace isolation foundation
+
+This task remains **BLOCKED — EXPO PREVIEW TRANSPORT**. The new local Python modules implement a synthetic session/isolation foundation only. They do not replace the existing hosted entrypoint, execute PR dependencies, start real Metro, create a tunnel or provide a device-ready Expo Go URL.
+
+## Existing exposure and boundaries
+
+The current Codespace runner installs dependencies with lifecycle scripts and runs Expo/Metro/tunnel as the Codespace user. Environment cleanup retains HOME and does not isolate user files, credential helpers, agents or Docker access. Lock/PID/log state under application `.expo` is writable in the same context. Current wake selects main, not an exact selected PR. Stop shuts down the dedicated Codespace remotely. Neither observer nor generation-bound refresh is integrated. Unavailable historical commits are not claimed present.
+
+The local foundation separates a trusted process-owned controller, an untrusted synthetic Docker runtime and an explicitly unavailable transport. State/journals are outside runtime mounts. An exclusive owner file prevents another controller adopting the same state, while a process mutex serializes operations. Owner files are not an authentication boundary against administrators. Restart adoption, crash reconciliation and remote deployment are unsupported and fail closed.
+
+Generation tombstones precede Stop. Observers require exact current generation, RUNNING state and unchanged PR selection, and cannot wake a stopped session. Eligibility is a trusted caller/mock input, not a GitHub polling implementation. Replacement waits for verified owned cleanup. State-write/health failures attempt teardown even when persistence fails. No successful reuse relies solely on HTTP response data.
+
+## Local execution evidence
+
+The exact committed PR3 source is archived from regular Git blobs at `cf9d8c335e1f5df81d2fe1740e2f21b0093ef9d2`. A read-only archive mount and its hash bind this input. The runtime currently executes a fixed harmless Python HTTP probe, not the application archive. A synthetic PR4 switch uses the same bytes and is not a real PR4 admission/build.
+
+The image is `node@sha256:2f6533894e81c654764273b03a065aa3265fa50db292ba8348b6c4bb77233e98`. Runtime creation and independent inspection enforce UID1000, readonly root, dropped capabilities, no-new-privileges, bounded tmpfs, one CPU,128MiB/no extra swap,32PIDs, no Docker logging and no published ports. A session-owned internal network has no direct public/private/metadata route. Explicit environment names are limited to reviewed image defaults, HOME and telemetry setting. No credential store, host home, agent socket or controller/state directory is mounted.
+
+Synthetic probes test environment/path absence, root/source write denial, workspace quota, public/private/metadata egress and DNS denial. They do not create or inspect real credentials, and do not establish exhaustive host synthetic credential-store/socket/sentinel coverage. Trusted health correlates container ID, generation/source labels, image, mount source/type/permissions, network and policy before HTTP. Forged runtime ID is rejected even while the HTTP fixture is running.
+
+Docker calls are capped at five seconds with shared45s startup/30s health budgets. Cleanup has its own20s budget. These are local controller bounds, not guarantees against a stalled kernel/daemon or abrupt host death. Dependency network policy is not implemented by this synthetic backend. Real dependency installation must use a separately reviewed restricted dependency phase before runtime-only networking. Native APK implementation and policies remain unchanged.
+
+## Supported transport research and blocker
+
+Lockfile Expo58.1.3 resolves CLI58.1.25 and Metro0.88.2. Independent review read the official pinned CLI archive with lockfile integrity verification. `EXPO_PACKAGER_PROXY_URL` is supported, but its URL construction retains protocol/hostname/port and discards path/query. It cannot alone carry generation-path or query authentication. `--host localhost` binds Metro inside its own namespace, so a separate proxy requires a controlled internal-network bind rather than accidental public exposure. Manifest/bundle/asset and WebSocket routes all require validation.
+
+Private Codespaces forwarding requires browser authentication or `X-Github-Token`. A standard Expo Go deep link is not evidence that every manifest, bundle, asset and WebSocket request can carry this authentication. Built-in Expo account tunnels/signing can use user credentials or cached certificates in the Metro CLI. A public unauthenticated tunnel or forwarding port is outside this task. Offline unsigned behavior is not universal Android/iOS client acceptance. See [Expo CLI server URL/offline documentation](https://docs.expo.dev/more/expo-cli/) and [Codespaces forwarding authentication](https://docs.github.com/en/codespaces/developing-in-a-codespace/forwarding-ports-in-your-codespace).
+
+No complete supported credential-separated private Expo Go transport has been established under the current permissions. Thus actual Metro execution, manifest/bundle/assets/WebSocket/Fast Refresh, Android/iOS Expo Go and remote Codespaces acceptance remain NOT_RUN. Generic private HTTP success is not transport proof. The exact next capability is an approved authenticated transport with demonstrated Expo Go client authentication across every route, or separately authorized controlled device/network acceptance that establishes a supported alternative. Do not publish a port or put Expo credentials into PR execution to remove this blocker.
+
+## Handoff
+
+Preserve `TNYX_PREVIEW_CODESPACE`, `TNYX_PREVIEW_CODESPACE_ID`, `CODESPACES_TOKEN` and `codespaces-trusted`. The intended future workflow remains `TNYX EXPO PREVIEW` with the five specified operations. Existing hosted workflows are unchanged in this task. `PR3-CODESPACE-LIVE-INTEGRATION-01` must complete supported transport, real immutable-source Metro execution, authenticated routing and remote capability validation under separate authority. Current local controller is not a production or remote deployment service.
+
+## Hybrid Live controller offline candidate
+
+`trust_ledger.py` stores Owner grant and decision receipts, revocation epochs, one-start generation binding, and controller sessions in controller-owned POSIX SQLite. It rejects bad ownership/mode and database corruption. `owner_authorization.py` is a fail-closed validator for authenticated GitHub run and independent review readbacks; it does not fetch those readbacks or provide an authenticated Owner identity on its own. The protected hosted workflow and Owner approval mechanism are still prerequisites.
+
+`trusted_source.py` independently compares every source file with its `HEAD` Git blob, inventories dependency bytes, and checks a supplied immutable archive digest. This catches index flags such as `assume-unchanged` and `skip-worktree`. The caller must provide authoritative PR/base/Codespace/identity/toolchain values and a sealed, reviewed dependency assembly. The source probe does not review executable content or prove provenance of dynamically fetched dependencies.
+
+`trusted_controller.py` persists the selected generation and Stop epoch. It serializes Live and Stop, rejects stale generations, terminates on invalid grant/source/health, and never adopts a prior process on restart. A bounded lock wait has an emergency fence/teardown path. `watchdog_once()` is an offline poll primitive, **not an independently deployed supervisor**. A protected service must schedule it within the accepted lease and independently enforce termination and remote Codespace shutdown. No credential-bearing Live may start until those properties are demonstrated.
+
+`expo_worker.py` models an exact-generation Docker worker running `pnpm --dir /workspace/apps/mobile exec expo start --go --tunnel --port 8084`. On Expo SDK 58, omitting explicit `ngrok` selects the Expo account-managed tunnel. The adapter requires an independently supplied manifest/bundle/asset/tunnel health probe and rejects unrelated bind mounts, privileged mode, host network, unbounded CPU/memory/PIDs, and several unrelated credential environment keys. It has **not** been run with a real Expo account or a prepared immutable source/dependency image. Reviewed PR source shares the worker Expo authority by the approved Hybrid architecture; this is an accepted residual exposure, not credential isolation.
+
+Offline Linux controller regression and independent scoped reviews are recorded in the task evidence folder. Hosted authenticated readbacks, dedicated Codespace lifecycle/remote Stop, independently supervised watchdog, actual network containment, finite preview-home quota, full worker health, physical Android and iPhone Expo Go, and public-tunnel cleanup remain unverified. Existing workflow activation paths are unchanged.
+
+## Independent watchdog local candidate
+
+`watchdog.py` runs bounded controller checks in a separate Linux process and bounds heartbeat and emergency containment callbacks. A failed or over-budget check attempts exact owned-worker containment. `trust_ledger.py` records a durable watchdog heartbeat and detects wall-clock rollback; `supervision.py` rejects Live when the expected Docker supervisor identity, exact command/healthcheck, restart policy, mount inventory and current heartbeat cannot be independently read back. `trusted_controller.py` checks supervision before startup and binds the exact worker process/container identity to its session generation. A missing supervisor denies Live and triggers Stop.
+
+`process_runtime.py` is a credential-free **test fixture** for actual Linux process-group teardown. It checks PID start time plus host boot ID and holds a launch pipe until the protected identity record is durable. It cannot contain a process that deliberately leaves its group; production ownership remains the exact-generation Docker container. `remote_stop.py` supplies an offline trusted Stop contract: local worker/tunnel teardown occurs independently of remote GitHub availability, then the dedicated Codespace identity and shutdown readback are required. No GitHub API or SSH operation was made.
+
+Local Docker restart policy and actual child-process termination were measured in `PR3-HYBRID-LIVE-WATCHDOG-01` external evidence. The restart experiment used a synthetic credential-free container; the actual watchdog executable, protected control bytes, Docker-in-Codespace capability, persistent daemon supervision and worker ledger isolation were **not deployed or verified**. A healthy local worker requires separate hosted acceptance before any credential-bearing Live. Android and physical iPhone acceptance remain mandatory.
+
+## Hybrid Live offline admission candidate
+
+`scripts/codespaces/trusted_admission.py` compares a trusted-controller Owner grant with a fresh exact-source and executable-input probe. It binds repository, PR, HEAD/base/tree, archive and lock, human-reviewed app/config/dependency closure, toolchain, project identity, worker profile, Codespace ID, operation, finite time, revocation epoch and one session generation. Hashes alone do not authenticate an Owner or replace human review. The synthetic test ledger is not a production grant issuer.
+
+The offline controller serializes Live, running-only observer refresh and grant-independent Stop. It checks authority again after reservation, startup and health, and tears down the worker on invalidation. Failed teardown blocks admission. Original `local_session.py` remains a synthetic foundation with caller-supplied `eligible`; only `TrustedSession` is the proposed admission entrypoint. No real backend uses it yet.
+
+Before any credential-bearing Live, a separately protected controller must provide authenticated Owner/reviewer records, durable tamper-protected one-start ledger, complete independently verified immutable source and dependency probe, worker principal separation, independent expiry/lease watchdog, target-specific remote Stop and real Expo health. These are not implemented here. Reviewed worker code can access its preview Expo credential; this is a residual-risk trust model, not credential isolation.

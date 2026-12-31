@@ -1,0 +1,342 @@
+name: TNYX MOBILE BUILD
+on:
+  workflow_dispatch:
+    inputs:
+      platform:
+        description: Platform
+        type: choice
+        options: [android, ios, all]
+        default: android
+        required: true
+      ios_sign:
+        description: Explicit protected Apple Ad Hoc signing
+        type: boolean
+        default: false
+        required: true
+      ios_target:
+        description: Simulator app or main-only device signing input
+        type: choice
+        options: [simulator, device]
+        default: simulator
+        required: true
+      mode:
+        description: Operation
+        type: choice
+        options: [build]
+        default: build
+        required: true
+      source:
+        description: Immutable application source
+        type: choice
+        options: [main, pr]
+        default: main
+        required: true
+      signing:
+        description: Android disposable QA key or protected main-only test key
+        type: choice
+        options: [ephemeral, persistent-test]
+        default: ephemeral
+        required: true
+      pr_number:
+        description: Required positive PR number for PR source
+        type: string
+        default: ''
+        required: false
+      expected_sha:
+        description: Exact lowercase source SHA, mandatory for PR source
+        type: string
+        default: ''
+        required: false
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+env:
+  QA_PLATFORM: ${{ inputs.platform }}
+  QA_MODE: ${{ inputs.mode }}
+  QA_SOURCE: ${{ inputs.source }}
+  QA_SIGNING: ${{ inputs.signing }}
+  QA_PR_NUMBER: ${{ inputs.pr_number }}
+  QA_EXPECTED_SHA: ${{ inputs.expected_sha }}
+  QA_REQUESTED_PLATFORM: ${{ inputs.platform }}
+  QA_IOS_TARGET: ${{ inputs.ios_target }}
+jobs:
+  reject:
+    if: ${{ (inputs.ios_sign && (inputs.platform == 'android' || inputs.ios_target != 'device' || inputs.source != 'main')) || !(github.repository == 'im-tnyx/Tnyx' && github.repository_id == '1496080772' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 && github.workflow_ref == 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' && github.workflow_sha == github.sha) }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 2
+    steps:
+      - run: |
+          echo 'Native build requires a fresh Owner dispatch of the exact current trusted main workflow.'
+          exit 1
+  admit:
+    env:
+      QA_PLATFORM: android
+    if: ${{ (!inputs.ios_sign || ((inputs.platform == 'ios' || inputs.platform == 'all') && inputs.ios_target == 'device' && inputs.source == 'main')) && github.repository == 'im-tnyx/Tnyx' && github.repository_id == '1496080772' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 && github.workflow_ref == 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' && github.workflow_sha == github.sha && (inputs.platform == 'android' || inputs.platform == 'all') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      head: ${{ steps.admit.outputs.head }}
+      source: ${{ steps.admit.outputs.source }}
+      signing: ${{ steps.admit.outputs.signing }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Validate trusted main dispatch and exact immutable source
+        id: admit
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -I -B scripts/native/hosted-qa.py admit
+  build:
+    env:
+      QA_PLATFORM: android
+    needs: admit
+    if: ${{ (!inputs.ios_sign || ((inputs.platform == 'ios' || inputs.platform == 'all') && inputs.ios_target == 'device' && inputs.source == 'main')) && github.repository == 'im-tnyx/Tnyx' && github.repository_id == '1496080772' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 && github.workflow_ref == 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' && github.workflow_sha == github.sha && (inputs.platform == 'android' || inputs.platform == 'all') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    outputs:
+      artifact_id: ${{ steps.bind.outputs.artifact_id }}
+      artifact_digest: ${{ steps.bind.outputs.artifact_digest }}
+      receipt_sha256: ${{ steps.bind.outputs.receipt_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Prepare measured pinned toolchain and run isolated native execution
+        id: native
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_SDK_LICENSE_ACCEPTED: ${{ vars.ANDROID_SDK_LICENSE_ACCEPTED }}
+        run: python3 -I -B scripts/native/hosted-qa.py build
+      - name: Upload captured and verified immutable output
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TNYX-Android-QA-${{ inputs.signing == 'persistent-test' && 'signing-input' || 'ephemeral' }}-${{ needs.admit.outputs.head }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.native.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: ${{ inputs.signing == 'persistent-test' && 1 || 7 }}
+          compression-level: 0
+          archive: true
+      - name: Bind actual artifact service identity to trusted receipt
+        id: bind
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_ARTIFACT_ID: ${{ steps.upload.outputs.artifact-id }}
+          NATIVE_ARTIFACT_DIGEST: ${{ steps.upload.outputs.artifact-digest }}
+          NATIVE_RECEIPT_SHA256: ${{ steps.native.outputs.receipt_sha256 }}
+        run: python3 -I -B scripts/native/hosted-qa.py bind
+      - name: Describe artifact acceptance boundary
+        env:
+          SIGNING: ${{ inputs.signing }}
+        run: |
+          if [ "$SIGNING" = persistent-test ]; then
+            echo 'Intermediate signing input only. Final protected signing must succeed. No fallback APK.' >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo 'Verified ephemeral QA artifact. Physical-device and hosted operational acceptance remain separate.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+  sign:
+    needs: [admit, build]
+    if: ${{ (!inputs.ios_sign || ((inputs.platform == 'ios' || inputs.platform == 'all') && inputs.ios_target == 'device' && inputs.source == 'main')) && github.repository == 'im-tnyx/Tnyx' && github.repository_id == '1496080772' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 && github.workflow_ref == 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' && github.workflow_sha == github.sha && (inputs.platform == 'android' || inputs.platform == 'all') && inputs.signing == 'persistent-test' && inputs.source == 'main' && needs.admit.outputs.source == 'main' && needs.admit.outputs.signing == 'persistent-test' }}
+    environment: mobile-signing
+    runs-on: ubuntu-24.04
+    timeout-minutes: 55
+    env:
+      QA_PLATFORM: android
+      MOBILE_SIGNING_ENABLED: ${{ vars.MOBILE_SIGNING_ENABLED }}
+      ANDROID_CERT_SHA256: ${{ vars.ANDROID_CERT_SHA256 }}
+      NATIVE_ARTIFACT_ID: ${{ needs.build.outputs.artifact_id }}
+      NATIVE_ARTIFACT_DIGEST: ${{ needs.build.outputs.artifact_digest }}
+      NATIVE_RECEIPT_SHA256: ${{ needs.build.outputs.receipt_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Verify artifact service bytes, trusted receipt and APK before key access
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_SDK_LICENSE_ACCEPTED: ${{ vars.ANDROID_SDK_LICENSE_ACCEPTED }}
+        run: python3 -I -B scripts/native/hosted-qa.py pre-sign
+      - name: Sign with protected test key after fresh main and artifact revalidation
+        id: signed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: python3 -I -B scripts/native/hosted-qa.py sign
+      - name: Upload final independently verified test artifact
+        id: final
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TNYX-Android-QA-persistent-test-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.signed.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: 7
+          compression-level: 0
+          archive: true
+      - name: Bind final artifact service identity
+        env:
+          GH_TOKEN: ${{ github.token }}
+          NATIVE_ARTIFACT_ID: ${{ steps.final.outputs.artifact-id }}
+          NATIVE_ARTIFACT_DIGEST: ${{ steps.final.outputs.artifact-digest }}
+          NATIVE_RECEIPT_SHA256: ${{ steps.signed.outputs.receipt_sha256 }}
+          NATIVE_FINAL_SIGNED: 'true'
+        run: python3 -I -B scripts/native/hosted-qa.py bind
+  ios-admit:
+    if: ${{ (!inputs.ios_sign || ((inputs.platform == 'ios' || inputs.platform == 'all') && inputs.ios_target == 'device' && inputs.source == 'main')) && github.repository == 'im-tnyx/Tnyx' && github.repository_id == '1496080772' && github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.actor == 'im-tnyx' && github.triggering_actor == 'im-tnyx' && github.run_attempt == 1 && github.workflow_ref == 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main' && github.workflow_sha == github.sha && (inputs.platform == 'ios' || inputs.platform == 'all') }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    env:
+      QA_PLATFORM: ios
+      QA_SIGNING: ${{ inputs.ios_target == 'device' && 'persistent-test' || 'ephemeral' }}
+      QA_IOS_SIGN: ${{ inputs.ios_sign }}
+    outputs:
+      admission: ${{ steps.ios.outputs.admission }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Admit exact iOS source without compiling or accessing signing material
+        id: ios
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/native/ios-source.mjs
+  ios-compile:
+    needs: ios-admit
+    outputs:
+      artifact_id: ${{ steps.ios-upload.outputs.artifact-id }}
+      artifact_digest: ${{ steps.ios-upload.outputs.artifact-digest }}
+      receipt_sha256: ${{ steps.receipt.outputs.sha256 }}
+    # Owner accepts disposable job separation, not a hostile-code sandbox.
+    runs-on: macos-26
+    timeout-minutes: 100
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    env:
+      QA_PLATFORM: ios
+      QA_SIGNING: ${{ inputs.ios_target == 'device' && 'persistent-test' || 'ephemeral' }}
+      QA_IOS_SIGN: ${{ inputs.ios_sign }}
+      IOS_ADMISSION: ${{ needs.ios-admit.outputs.admission }}
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Revalidate exact source before compilation
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/native/ios-source.mjs
+      - name: Compile credential-free unsigned QA app
+        id: compiler
+        run: |
+          python3 -c 'import os,pathlib; pathlib.Path(os.environ["RUNNER_TEMP"], "ios-admission.json").write_text(os.environ["IOS_ADMISSION"])'
+          python3 -I -B scripts/native/ios-build.py build --admission "$RUNNER_TEMP/ios-admission.json"
+      - name: Preserve bounded compiler failure logs as untrusted diagnostics
+        if: ${{ failure() && steps.compiler.outputs.logs_dir != '' }}
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TNYX-iOS-failed-compiler-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.compiler.outputs.logs_dir }}/
+          if-no-files-found: ignore
+          retention-days: 1
+          archive: true
+      - name: Revalidate admission before artifact export
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/native/ios-source.mjs
+      - name: Bind trusted compiler receipt
+        id: receipt
+        env:
+          IOS_ARTIFACT_DIR: ${{ steps.compiler.outputs.artifact_dir }}
+        run: |
+          python3 -c 'import hashlib,os,pathlib; p=pathlib.Path(os.environ["IOS_ARTIFACT_DIR"])/"compiler-receipt.json"; f=open(os.environ["GITHUB_OUTPUT"],"a"); f.write("sha256="+hashlib.sha256(p.read_bytes()).hexdigest()+"\n")'
+      - name: Upload unsigned app and observational receipt
+        id: ios-upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TNYX-iOS-${{ inputs.ios_target }}-unsigned-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.compiler.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: ${{ inputs.ios_target == 'device' && 1 || 7 }}
+          compression-level: 0
+          archive: true
+      - name: Record artifact service identity separately from compiler observations
+        env:
+          IOS_ARTIFACT_ID: ${{ steps.ios-upload.outputs.artifact-id }}
+          IOS_SERVICE_DIGEST: ${{ steps.ios-upload.outputs.artifact-digest }}
+        run: |
+          python3 -c 'import os; print("Artifact service ID:", os.environ["IOS_ARTIFACT_ID"]); print("Service digest:", os.environ["IOS_SERVICE_DIGEST"]); print("Compiler receipt is a same-runner observation; future signing must authenticate service bytes independently.")'
+  ios-sign:
+    needs: [ios-admit, ios-compile]
+    if: ${{ inputs.ios_sign && inputs.ios_target == 'device' && inputs.source == 'main' && (inputs.platform == 'ios' || inputs.platform == 'all') }}
+    runs-on: macos-26
+    timeout-minutes: 20
+    environment: mobile-signing
+    permissions:
+      contents: read
+      actions: read
+    env:
+      IOS_SIGNING_ENABLED: ${{ vars.IOS_SIGNING_ENABLED }}
+      IOS_TEAM_ID: ${{ vars.IOS_TEAM_ID }}
+      IOS_CERTIFICATE_SHA256: ${{ vars.IOS_CERTIFICATE_SHA256 }}
+      IOS_PROFILE_UUID: ${{ vars.IOS_PROFILE_UUID }}
+      IOS_BUNDLE_ID: ${{ vars.IOS_BUNDLE_ID }}
+      IOS_DEVICE_UDID: ${{ secrets.IOS_DEVICE_UDID }}
+      IOS_ADMISSION: ${{ needs.ios-admit.outputs.admission }}
+      IOS_ARTIFACT_ID: ${{ needs.ios-compile.outputs.artifact_id }}
+      IOS_ARTIFACT_DIGEST: ${{ needs.ios-compile.outputs.artifact_digest }}
+      IOS_RECEIPT_SHA256: ${{ needs.ios-compile.outputs.receipt_sha256 }}
+      DEVELOPER_DIR: /Applications/Xcode_26.4.1.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - name: Validate activation before loading Apple signing secrets
+        run: python3 -I -B scripts/native/sign-ios.py preflight
+      - name: Authenticate artifact and sign verified main-only QA app
+        id: sign
+        env:
+          GH_TOKEN: ${{ github.token }}
+          IOS_CERTIFICATE_P12_BASE64: ${{ secrets.IOS_CERTIFICATE_P12_BASE64 }}
+          IOS_CERTIFICATE_PASSWORD: ${{ secrets.IOS_CERTIFICATE_PASSWORD }}
+          IOS_PROFILE_BASE64: ${{ secrets.IOS_PROFILE_BASE64 }}
+        run: python3 -I -B scripts/native/sign-ios.py sign
+      - name: Upload verified Ad Hoc QA IPA and receipt after cleanup
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TNYX-iOS-QA-signed-${{ github.sha }}-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ steps.sign.outputs.artifact_dir }}/
+          if-no-files-found: error
+          retention-days: 7
+          archive: true

@@ -1,0 +1,12 @@
+{
+  "android-ndk-r27b-linux.zip": { "sha256": "33e16af1a6bbabe12cad54b2117085c07eab7e4fa67cdd831805f0e94fd826c1", "prefix": "android-ndk-r27b/", "destination": "android/ndk/27.1.12297006" },
+  "build-tools_r36_linux.zip": { "sha256": "5d9ac77fb6ff43d9da518a337b4fcf8f9097113df531d99ccefe80ef7ce8250b", "prefix": "android-16/", "destination": "android/build-tools/36.0.0" },
+  "build-tools_r37_linux.zip": { "sha256": "01af179347cbcd9c208b7f8171f7b21f6dd1d2f85bcd15e88caa51d5d7b86060", "prefix": "android-37.0/", "destination": "android/build-tools/37.0.0" },
+  "cmake-3.22.1-linux.zip": { "sha256": "9196644852a978012caf7a4067ba1898debf6cc204c3341562771e31080d6869", "prefix": "", "destination": "android/cmake/3.22.1" },
+  "commandlinetools-linux-15859902_latest.zip": { "sha256": "4e4c464f145a7512b57d088ac6c278c03c9eea610886b35a5e0804e74eedf583", "prefix": "cmdline-tools/", "destination": "android/cmdline-tools/22.0" },
+  "gradle-9.4.1-bin.zip": { "sha256": "2ab2958f2a1e51120c326cad6f385153bb11ee93b3c216c5fccebfdfbb7ec6cb", "prefix": "gradle-9.4.1/", "destination": "gradle" },
+  "gradle-wrapper.jar": { "sha256": "55243ef57851f12b070ad14f7f5bb8302daceeebc5bce5ece5fa6edb23e1145c", "destination": "tnyx/gradle-wrapper.jar" },
+  "platform-37.0_r02.zip": { "sha256": "840b23e827f96e64aea4c89a1194aac3dc5f6bad37edb231c5c795d890330e8d", "prefix": "android-37.0/", "destination": "android/platforms/android-37.0" },
+  "pnpm-10.34.10.tgz": { "sha256": "e1e379211d52c551571212c14ec5def5de6634ca3833e522088ae0ef9b796bc9", "destination": "pnpm" },
+  "repository2-3.xml": { "sha256": "352f67bfc17d846b95cd794866e6d13ee234ea20a2f4b37370471b78794f5665", "destination": "tnyx/repository2-3.xml" }
+}

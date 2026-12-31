@@ -1,0 +1,199 @@
+name: EAS Preview Worker
+on:
+  workflow_call:
+    inputs:
+      operation:
+        required: true
+        type: string
+      pr_number:
+        required: true
+        type: string
+      head:
+        required: true
+        type: string
+      platform:
+        required: true
+        type: string
+permissions:
+  contents: read
+  pull-requests: read
+  actions: read
+jobs:
+  admit:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    outputs:
+      head: ${{ steps.select.outputs.head }}
+      base: ${{ steps.select.outputs.base }}
+      expo_owner: ${{ steps.identity.outputs.owner }}
+      expo_slug: ${{ steps.identity.outputs.slug }}
+      project_id: ${{ steps.identity.outputs.project_id }}
+      card_slug: ${{ steps.identity.outputs.card_slug }}
+      card_project: ${{ steps.identity.outputs.card_project }}
+    env:
+      EXPO_OWNER: ${{ vars.EXPO_OWNER }}
+      EXPO_SLUG: ${{ vars.EXPO_SLUG }}
+      EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
+      EXPO_CARD_SLUG: ${{ vars.EXPO_CARD_SLUG }}
+      EAS_CARD_PROJECT_ID: ${{ vars.EAS_CARD_PROJECT_ID }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Bind validated repository Expo variables
+        id: identity
+        run: node scripts/mobile/expo-identity.mjs emit-preview
+      - name: Authenticate Owner and admit exact source and platform
+        id: select
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD: ${{ inputs.head }}
+          PLATFORM: ${{ inputs.platform }}
+        run: node scripts/mobile/preview-source.mjs
+  prepare_source:
+    needs: admit
+    if: inputs.operation != 'build_preview'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    outputs:
+      artifact-id: ${{ steps.upload.outputs.artifact-id }}
+      artifact-digest: ${{ steps.upload.outputs.artifact-digest }}
+      receipt-sha: ${{ steps.capture.outputs.receipt-sha }}
+    env:
+      EXPO_OWNER: ${{ needs.admit.outputs.expo_owner }}
+      EXPO_SLUG: ${{ needs.admit.outputs.expo_slug }}
+      EAS_PROJECT_ID: ${{ needs.admit.outputs.project_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.admit.outputs.head }}
+          path: _ota_src
+          persist-credentials: false
+      - name: Run PR install, export and tests in isolated container
+        env:
+          OPERATION: ${{ inputs.operation }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ needs.admit.outputs.head }}
+          BASE_SHA: ${{ needs.admit.outputs.base }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          node scripts/mobile/artifact-provenance.mjs isolate "$GITHUB_WORKSPACE/_ota_src" "$RUNNER_TEMP/ota-capture"
+      - name: Capture trusted admission and artifact receipt
+        id: capture
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ needs.admit.outputs.head }}
+          BASE_SHA: ${{ needs.admit.outputs.base }}
+          PLATFORM: ${{ inputs.platform }}
+        run: node scripts/mobile/artifact-provenance.mjs capture "$GITHUB_WORKSPACE/_ota_src" "$RUNNER_TEMP/ota-capture"
+      - name: Upload trusted OTA capture
+        id: upload
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tnyx-ota-${{ github.run_id }}-${{ github.run_attempt }}
+          path: ${{ runner.temp }}/ota-capture
+          retention-days: 1
+          if-no-files-found: error
+  preview:
+    needs: [admit, prepare_source]
+    if: ${{ !cancelled() && needs.admit.result == 'success' && (inputs.operation == 'build_preview' || needs.prepare_source.result == 'success') }}
+    concurrency:
+      group: tnyx-expo-publication
+      cancel-in-progress: false
+    environment: eas-preview-trusted
+    runs-on: ubuntu-24.04
+    timeout-minutes: 100
+    env:
+      EXPO_OWNER: ${{ needs.admit.outputs.expo_owner }}
+      EXPO_SLUG: ${{ needs.admit.outputs.expo_slug }}
+      EAS_PROJECT_ID: ${{ needs.admit.outputs.project_id }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
+        with:
+          node-version: '24.22.3'
+          package-manager-cache: false
+      - name: Authorize exact current main
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/mobile/authorize.mjs
+      - name: Install trusted publisher dependencies without credentials
+        run: corepack pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+      - name: Require approved cloud build source before preparing candidate
+        if: inputs.operation == 'build_preview'
+        env:
+          APPROVED_HEAD: ${{ vars.EAS_PREVIEW_APPROVED_SHA }}
+          EXPECTED_HEAD: ${{ needs.admit.outputs.head }}
+        run: test "$APPROVED_HEAD" = "$EXPECTED_HEAD"
+      - name: Check out admitted cloud source into its own Git repository
+        if: inputs.operation == 'build_preview'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          ref: ${{ needs.admit.outputs.head }}
+          path: _cloud_src
+          persist-credentials: false
+      - name: Install admitted frozen dependencies without Expo credentials
+        if: inputs.operation == 'build_preview'
+        working-directory: _cloud_src
+        run: corepack pnpm install --frozen-lockfile --ignore-scripts --ignore-pnpmfile
+      - if: inputs.operation != 'build_preview'
+        uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4.3.0
+        with:
+          artifact-ids: ${{ needs.prepare_source.outputs.artifact-id }}
+          path: ${{ runner.temp }}/ota-capture
+      - name: Verify authenticated OTA receipt and GitHub artifact identity
+        if: inputs.operation != 'build_preview'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          OPERATION: ${{ inputs.operation }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          HEAD_SHA: ${{ needs.admit.outputs.head }}
+          BASE_SHA: ${{ needs.admit.outputs.base }}
+          PLATFORM: ${{ inputs.platform }}
+          ARTIFACT_ID: ${{ needs.prepare_source.outputs.artifact-id }}
+          ARTIFACT_DIGEST: ${{ needs.prepare_source.outputs.artifact-digest }}
+          RECEIPT_SHA: ${{ needs.prepare_source.outputs.receipt-sha }}
+        run: node scripts/mobile/artifact-provenance.mjs verify "$GITHUB_WORKSPACE" "$RUNNER_TEMP/ota-capture"
+      - run: npm ci --prefix .github/preview-eas-cli --ignore-scripts --no-audit --no-fund
+      - name: Recheck main before Expo credentials
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: node scripts/mobile/authorize.mjs
+      - name: Publish verified OTA or wait for reviewed cloud preview
+        env:
+          APPROVED_HEAD: ${{ vars.EAS_PREVIEW_APPROVED_SHA }}
+          EXPO_CARD_SLUG: ${{ needs.admit.outputs.card_slug }}
+          EAS_CARD_PROJECT_ID: ${{ needs.admit.outputs.card_project }}
+          GH_TOKEN: ${{ github.token }}
+          EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+          OPERATION: ${{ inputs.operation }}
+          PR_NUMBER: ${{ inputs.pr_number }}
+          EXPECTED_HEAD: ${{ needs.admit.outputs.head }}
+          EXPECTED_BASE: ${{ needs.admit.outputs.base }}
+          PLATFORM: ${{ inputs.platform }}
+        run: |
+          if [ "$OPERATION" = build_preview ]; then
+            node scripts/mobile/eas.mjs "$GITHUB_WORKSPACE/_cloud_src"
+          else
+            node scripts/mobile/draft-preview.mjs publish "$OPERATION" "$RUNNER_TEMP/ota-capture/ota-export" "$PR_NUMBER" "$EXPECTED_HEAD" "$EXPECTED_BASE" "$PLATFORM"
+          fi

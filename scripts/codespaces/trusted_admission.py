@@ -5,6 +5,8 @@ The caller must keep the ledger and source probe outside the PR worker boundary.
 """
 
 import copy
+import hashlib
+import json
 from datetime import datetime, timezone
 import re
 import threading
@@ -54,20 +56,26 @@ def validate_grant(grant, actual, generation, now, epoch):
     """
     require(type(grant) is dict and set(grant) == REQUIRED_GRANT, 'Malformed grant')
     require(type(actual) is dict and set(actual) == REQUIRED_INPUTS, 'Incomplete source probe')
-    require(grant['version'] == 1 and grant['operation'] == OPERATION, 'Wrong grant operation')
+    require(type(grant['version']) is int and grant['version'] in (1, 2)
+            and grant['operation'] == OPERATION, 'Wrong grant operation')
     require(_sha(grant['grantId'], 32), 'Invalid grant ID')
     require(grant['issuer'] == 'authenticated-owner', 'Unauthorized grant issuer')
     review = grant['reviewConclusion']
-    require(type(review) is dict and set(review) == {'humanReviewed', 'blockingFindings', 'residualCredentialExposureAccepted'}
+    if grant['version'] == 2:
+        validate_solo_review(grant)
+    else:
+        require(type(review) is dict and set(review) == {'humanReviewed', 'blockingFindings', 'residualCredentialExposureAccepted'}
             and review['humanReviewed'] is True and review['blockingFindings'] == 0
             and review['residualCredentialExposureAccepted'] is True, 'Executable review incomplete')
-    require(isinstance(grant['reviewer'], str) and grant['reviewer']
+        require(isinstance(grant['reviewer'], str) and grant['reviewer']
             and grant['reviewer'] != grant['issuer']
             and isinstance(grant['reviewEvidence'], str) and grant['reviewEvidence'], 'Independent review missing')
     require(grant['status'] == 'ACTIVE' and type(grant['revocationEpoch']) is int
             and grant['revocationEpoch'] == epoch, 'Grant revoked')
     issued, expiry, session_expiry = (_instant(grant[k]) for k in ('issuedAt', 'expiresAt', 'sessionExpiresAt'))
     require(issued <= now < expiry <= session_expiry, 'Grant expired or invalid')
+    if grant['version'] == 2:
+        require((session_expiry-issued).total_seconds() <= 1200, 'Solo Owner authorization exceeds twenty minutes')
     require(type(grant['inputs']) is dict and grant['inputs'] == actual, 'Reviewed executable inputs changed')
     require(actual['repository'] == REPOSITORY and actual['repositoryId'] == REPOSITORY_ID,
             'Wrong repository')
@@ -94,6 +102,37 @@ def validate_grant(grant, actual, generation, now, epoch):
             'Invalid execution identity')
     require(_sha(generation, 32), 'Invalid generation')
     return copy.deepcopy(grant)
+
+
+def validate_solo_review(grant):
+    """Advisory reviews never authenticate a human or authorize execution."""
+    review = grant['reviewConclusion']
+    require(grant['inputs'].get('policyVersion') == 'solo-owner-v2'
+            and grant['reviewer'] == 'advisory-only'
+            and isinstance(grant['reviewEvidence'], str)
+            and re.fullmatch(r'advisory-sha256:[a-f0-9]{64}', grant['reviewEvidence']) is not None,
+            'Explicit Solo Owner policy required')
+    require(type(review) is dict and set(review) == {
+        'ownerReviewed', 'blockingFindings', 'residualCredentialExposureAccepted', 'advisoryReviews'}
+        and review['ownerReviewed'] is True and type(review['blockingFindings']) is int
+        and review['blockingFindings'] == 0 and review['residualCredentialExposureAccepted'] is True,
+        'Explicit Owner executable-risk approval required')
+    evidence = review['advisoryReviews']
+    require(type(evidence) is list and len(evidence) == 3, 'Three scoped advisory reviews required')
+    roles, sessions = set(), set()
+    for item in evidence:
+        require(type(item) is dict and set(item) == {'role', 'session', 'head', 'evidenceSha256', 'blockingFindings', 'relationship'}
+                and item['role'] in ('Engineering', 'Security', 'DevOps')
+                and isinstance(item['session'], str) and 0 < len(item['session']) <= 200
+                and item['head'] == grant['inputs']['head'] and _sha(item['evidenceSha256'], 64)
+                and item['relationship'] == 'non-implementing'
+                and type(item['blockingFindings']) is int and item['blockingFindings'] == 0,
+                'Advisory review scope invalid')
+        roles.add(item['role']); sessions.add(item['session'])
+    require(len(roles) == 3 and len(sessions) == 3, 'Distinct advisory review records required')
+    raw=json.dumps(evidence,sort_keys=True,separators=(',', ':'),ensure_ascii=False).encode()
+    require(grant['reviewEvidence'] == 'advisory-sha256:' + hashlib.sha256(raw).hexdigest(),
+            'Advisory evidence digest changed')
 
 
 class TrustedSession(Session):

@@ -101,6 +101,16 @@ class LauncherTests(unittest.TestCase):
         self.put(self.auth/'authorization.json',self.approval)
         self.invoke('recover',False)
 
+    def test_explicit_solo_owner_disabled_policy(self):
+        self.approval.pop('reviewerId')
+        self.approval.update(policyVersion='solo-owner-v2',ownerDecisionId='d'*32,advisorySha256='e'*64)
+        self.put(self.auth/'authorization.json',self.approval)
+        self.assertEqual(self.invoke('recover')['status'],'STOPPED')
+        self.invoke('live',False)
+        self.approval['ownerDecisionId']=''
+        self.put(self.auth/'authorization.json',self.approval)
+        self.invoke('recover',False)
+
     def test_tampered_release_never_executes(self):
         marker=self.root/'executed'
         (self.install.current()/'production_entrypoint.py').write_text(
