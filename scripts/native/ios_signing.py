@@ -84,6 +84,10 @@ def trusted_context(env, admission, service, get=api):
             'Successful trusted compiler job required')
     require(type(service.get('id')) is int and service['id'] > 0 and sha(service.get('receiptSha256')),
             'Artifact binding missing')
+    # upload-artifact emits hex; REST and archive verification use the algorithm prefix.
+    expected_digest = service['digest']
+    if sha(expected_digest):
+        expected_digest = 'sha256:' + expected_digest
     meta = get(f'actions/artifacts/{service["id"]}')
     require(meta['id'] == service['id'] and not meta['expired']
             and meta['name'] == f'TNYX-iOS-device-unsigned-{admission["runId"]}-1'
@@ -92,7 +96,7 @@ def trusted_context(env, admission, service, get=api):
             and meta['workflow_run']['head_repository_id'] == 1496080772
             and meta['workflow_run']['head_sha'] == admission['base']
             and meta['workflow_run']['head_branch'] == 'main'
-            and meta['digest'] == service['digest']
+            and meta['digest'] == expected_digest
             and re.fullmatch('sha256:[0-9a-f]{64}', meta['digest']) is not None
             and 0 < meta['size_in_bytes'] <= MAX_ARCHIVE, 'Artifact service identity mismatch')
     return meta

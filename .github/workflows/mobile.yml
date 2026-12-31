@@ -228,6 +228,14 @@ jobs:
           EXPO_CARD_SLUG: ${{ vars.EXPO_CARD_SLUG }}
           EAS_CARD_PROJECT_ID: ${{ vars.EAS_CARD_PROJECT_ID }}
         run: node scripts/mobile/expo-identity.mjs emit-card
+      - name: Validate Android and iOS QA bundles
+        if: steps.identity.outputs.project_id == ''
+        working-directory: apps/mobile
+        env:
+          EXPO_OFFLINE: '1'
+          EXPO_NO_DOTENV: '1'
+          EXPO_NO_TELEMETRY: '1'
+        run: pnpm exec expo export --platform android --platform ios --max-workers 2 --output-dir "$RUNNER_TEMP/qa-bundles"
       - name: Prepare main Expo Go Projects card without publishing credentials
         if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && steps.identity.outputs.project_id != ''
         env:

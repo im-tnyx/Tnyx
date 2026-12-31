@@ -133,6 +133,10 @@ class SigningTests(unittest.TestCase):
                 'actions/artifacts/1':meta}
         service=dict(id=1,digest=meta['digest'],receiptSha256='c'*64)
         self.assertEqual(signer.trusted_context(env,selected,service,values.__getitem__),meta)
+        self.assertEqual(signer.trusted_context(env,selected,dict(service,digest='b'*64),values.__getitem__),meta)
+        for invalid in ('d'*64, 'b'*63, 'sha1:' + 'b'*64):
+            with self.subTest(digest=invalid), self.assertRaises(ValueError):
+                signer.trusted_context(env,selected,dict(service,digest=invalid),values.__getitem__)
         for record,key,value in [('actions/runs/123','event','pull_request'),
                                  ('actions/runs/123','head_sha','d'*40),
                                  ('actions/artifacts/1','expired',True),

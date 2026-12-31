@@ -71,6 +71,18 @@ HASHES = {'scripts/native/isolated-qa.py': 'e' * 64, 'scripts/native/docker_life
 
 
 class AdmissionTests(unittest.TestCase):
+    def test_checkout_accepts_both_canonical_https_spellings(self):
+        env = environment()
+        origin = 'https://github.com/im-tnyx/Tnyx'
+        for url in (origin, origin + '.git'):
+            with self.subTest(url=url), patch.object(hosted, 'run', side_effect=[
+                    env['GITHUB_SHA'].encode(), url.encode(), b'']):
+                self.assertEqual(hosted.trusted_checkout(env)['trustedWorkflowRevision'], env['GITHUB_SHA'])
+        for url in (origin + '-other', origin + '.git/other', 'git@github.com:im-tnyx/Tnyx'):
+            with self.subTest(url=url), patch.object(hosted, 'run', side_effect=[
+                    env['GITHUB_SHA'].encode(), url.encode()]), self.assertRaisesRegex(ValueError, 'origin mismatch'):
+                hosted.trusted_checkout(env)
+
     def test_exact_dispatch_and_source_admission(self):
         self.assertEqual(admission()['head'], 'b' * 40)
         env = environment()

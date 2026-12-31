@@ -244,4 +244,12 @@ test('public interface routes to a reusable publisher and keeps protected Contro
     /workflow_dispatch:|secrets: inherit/,
   );
   assert.match(read('mobile'), /expo-identity.mjs emit-card/);
+  const ci = read('mobile');
+  const qaExport = ci.slice(
+    ci.indexOf('      - name: Validate Android and iOS QA bundles'),
+    ci.indexOf('      - name: Prepare main Expo Go Projects card'),
+  );
+  assert.match(qaExport, /if: steps\.identity\.outputs\.project_id == ''/);
+  assert.match(qaExport, /expo export --platform android --platform ios/);
+  assert.doesNotMatch(qaExport, /secrets\.|upload-artifact|github\.event_name/);
 });

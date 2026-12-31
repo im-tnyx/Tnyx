@@ -10,13 +10,26 @@ On an external authenticated operator, read current main and the merged PR3 revi
 
 ## 2. Build the standard pinned tool images
 
-From that verified checkout's `scripts/codespaces` directory, use the existing deployment CLI with a clean root environment. These operations build tool images, never Expo Live:
+For the first installation, build the two tool images from the Dockerfile **Git blob in the verified landed commit**. The deployment CLI's image rebuild commands require an existing protected installation and its receipt. Run the following in a clean root shell after step 1, with the fixed local Docker socket. Keep the resulting public IDs and recipe digest for step 3.
 
 ```sh
-python3 -B live_deployment.py build-image --context "$PWD" \
-  --python-image 'python@sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de' \
-  --docker-cli-image 'docker@sha256:2bccc79fc5fed23d876bf244fa5fbe78c54bf6b6145a9483604306fd797237d5'
-python3 -B live_deployment.py build-worker-image --context "$PWD"
+set -eu
+umask 077
+proof_dir=$(mktemp -d /root/tnyx-image-receipt.XXXXXXXX)
+recipe_path=scripts/codespaces/live-control.Dockerfile
+recipe_blob=$(git --no-replace-objects -C "$VERIFIED_MAIN_CHECKOUT" rev-parse "$VERIFIED_MAIN_TREE:$recipe_path")
+git --no-replace-objects -C "$VERIFIED_MAIN_CHECKOUT" cat-file blob "$VERIFIED_MAIN_SHA:$recipe_path" > "$proof_dir/Dockerfile"
+test "$(git hash-object "$proof_dir/Dockerfile")" = "$recipe_blob"
+sha256sum "$proof_dir/Dockerfile"
+for target in control worker; do
+  docker --host unix:///var/run/docker.sock build --pull --target "$target" \
+    --build-arg 'PYTHON_IMAGE=python@sha256:c755b9da2bbf247d2ee0b9ea65436657f28b6e16fe086a8f5a3db99eea1d46de' \
+    --build-arg 'DOCKER_CLI_IMAGE=docker@sha256:2bccc79fc5fed23d876bf244fa5fbe78c54bf6b6145a9483604306fd797237d5' \
+    --build-arg 'NODE_IMAGE=node:24.22.3-bookworm@sha256:2f6533894e81c654764273b03a065aa3265fa50db292ba8348b6c4bb77233e98' \
+    --iidfile "$proof_dir/$target.id" - < "$proof_dir/Dockerfile"
+  image_id=$(cat "$proof_dir/$target.id")
+  test "$(docker --host unix:///var/run/docker.sock image inspect --format '{{.Id}}' "$image_id")" = "$image_id"
+done
 ```
 
 Record the returned immutable local image IDs, Dockerfile hash and inspected image/container identity. Worker image preparation pins Node24.22.3 and pnpm10.34.10 in a shared readable Corepack cache; runtime Corepack downloads are disabled. Confirm actual versions with network disabled and UID1000. Revalidate platform support before changing a pin; never silently substitute images. Create one named preview-only Docker bridge network, record its identity, and use its name consistently. No public port is published.
@@ -48,10 +61,11 @@ Create a root-owned0600 initial runtime JSON **outside the empty install root** 
 The initial source/dependency paths are inert assembly configuration until authenticated `codespaces_prepare` replaces them. They are **not** a prepared-package receipt or acceptance. For the initial archive, force `.git/info/attributes` to disable export-ignore/export-subst and use `git archive --worktree-attributes` on the verified SHA; calculate its real digest. Do not use zero hashes or fabricated artifacts. No Expo account state is needed for installation or synthetic proof.
 
 ```sh
-python3 -B live_deployment.py install --source "$VERIFIED_MAIN_CHECKOUT" \
+python3 -B "$VERIFIED_MAIN_CHECKOUT/scripts/codespaces/live_deployment.py" install --source "$VERIFIED_MAIN_CHECKOUT" \
   --root /opt/tnyx-control --main-sha "$VERIFIED_MAIN_SHA" --tree "$VERIFIED_MAIN_TREE" \
   --config /root/tnyx-runtime.json --signature-format "$ACTUAL_SIGNATURE_FORMAT" \
   --trust-file /root/tnyx-public-signer-trust --initialize-ledger
+cmp "$proof_dir/Dockerfile" /opt/tnyx-control/live-control.Dockerfile
 ```
 
 `--initialize-ledger` is only for a new empty state directory. The CLI installs exact Git blobs and launcher, hashes the executable closure, binds runtime/control/deployment installation digests and keeps Live disabled. The new `transport-*` ingress authenticates the exact Owner Actions run and immutable request artifact; it does not reuse or fabricate the legacy distinct-human authorization record. Legacy v1 remains strict. AI review sessions are advisory evidence only.
@@ -66,7 +80,7 @@ An actual external Codespace Shutdown/readback and restoration check remains sep
 
 ## 5. Prepare exact source and obtain fresh Owner approval
 
-Dispatch `codespaces_prepare` with explicit PR and exact head. Open Owner-authored same-repository Draft and Ready PRs must have current-main base. Immediately after PR3 merge, select PR3 with **head equal to current landed main**; the server verifies that this is PR3's actual merge commit. An older merged commit or closed-unmerged PR is rejected. Once main advances, use an eligible reviewed open PR; do not create an infrastructure PR merely for testing.
+Dispatch `codespaces_prepare` with explicit PR and exact head. Open Owner-authored same-repository Draft and Ready PRs must have current-main base. Immediately after PR3 merge, select PR3 with **head equal to current landed main**; the server verifies that this is PR3's actual merge commit. Before main advances, stop the active generation and verify Shutdown. Subsequent use requires verified delivery of the new signed main revision, preservation of the existing protected ledger, a fresh preparation and a new source grant for an eligible open PR. If main has already advanced with a running session, use the documented emergency Shutdown and reconcile cleanup before reuse.
 
 Preparation never wakes the target. It authenticates the Owner run, exact source and repository-variable identity; clones only fixed-repository Git data with hooks/config helpers disabled; captures all tracked blobs; prepares frozen pnpm dependencies in an unprivileged credential-free container with lifecycle scripts/pnpmfile disabled; seals source/dependencies; creates/reconciles the independent watchdog and waits for verified health. It returns `inputsSha256`. Existing sessions must first be stopped. Every source preparation needs a fresh dispatch; a consumed envelope cannot create packages again. A source change requires a fresh package, independent advisory reviews and Owner grant.
 

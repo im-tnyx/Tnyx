@@ -56,8 +56,9 @@ def trusted_checkout(env):
     admitted = contract.context(env)
     contract.require(run('git', 'rev-parse', 'HEAD').decode().strip() == admitted['trustedWorkflowRevision'],
                      'Trusted checkout HEAD mismatch')
-    contract.require(run('git', 'remote', 'get-url', 'origin').decode().strip()
-                     == 'https://github.com/im-tnyx/Tnyx.git', 'Trusted checkout origin mismatch')
+    origin = run('git', 'remote', 'get-url', 'origin').decode().strip()
+    canonical = f'https://github.com/{contract.REPOSITORY}'
+    contract.require(origin in (canonical, canonical + '.git'), 'Trusted checkout origin mismatch')
     contract.require(not run('git', 'status', '--porcelain=v1', '--untracked-files=all').strip(),
                      'Trusted checkout must be clean')
     return admitted

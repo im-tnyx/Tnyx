@@ -1,7 +1,8 @@
 # Current task router
 
-- Repository `im-tnyx/Tnyx`, existing Draft [PR #3](https://github.com/im-tnyx/Tnyx/pull/3). Active brief: [Expo delivery completion](tasks/active/pr3-expo-delivery-completion.md).
-- Verified starting head `cd0c6aaa289d876ddad3d56bf585ea71e6a3052c` and main `76942b9b5e68b423799a848771a66af0e8423ebe`. The external signed-publication receipt records the resulting SHA and actual CI.
+- Repository `im-tnyx/Tnyx`, existing Draft [PR #3](https://github.com/im-tnyx/Tnyx/pull/3). Final integration review of published head `ca4c4efa66b355c37bedd65a051fd671b31e6ec8` and main `76942b9b5e68b423799a848771a66af0e8423ebe`. Previous milestone: [Expo delivery completion](tasks/active/pr3-expo-delivery-completion.md).
+- Local correction candidate covers Android checkout admission, Apple artifact digest binding, ordinary CI dual-platform bundle validation and fresh Codespaces installation instructions. Physical Android standalone APK acceptance is explicitly approved for post-merge execution. The existing PR3-only native CI routes are historical acceptance jobs. Future PRs use normal CI and approved manual builds.
+- Current evidence and next gate: `G:/LocalCloud/storage/evidence/Tnyx/PR3-FINAL-INTEGRATION-AND-MERGE-READINESS-01/FINAL-REPORT.md`. Report the reviewed corrections to the Owner before any publication. GitHub review and governance decisions must use the subsequent actual published head.
 - Native Android/iOS and [trusted Codespaces delivery](tasks/active/pr3-codespaces-trusted-delivery.md) milestones are preserved. Local validation covers credential-free OTA exports and cloud contracts. EAS cloud completion, Main Card publication, OTA/device loading and hosted Codespaces activation need separate execution.
 - Owner approved distinct Main Card project configuration, protected approval for each EAS source SHA, and post-merge hosted Expo acceptance. Governance, environment configuration and genuine Apple/physical device prerequisites remain open.
 - Evidence: `G:/LocalCloud/storage/evidence/Tnyx/PR3-EXPO-DELIVERY-COMPLETION-01`. No merge, Expo account access, additional project creation or hosted Expo run authorized here.
