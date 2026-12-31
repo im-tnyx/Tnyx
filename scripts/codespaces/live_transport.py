@@ -21,7 +21,7 @@ SPACE = 'orange-guide-69j74gg74vjpf5r9v'
 WORKFLOW = '.github/workflows/expo-pr-preview.yml'
 OPERATIONS = frozenset({'prepare', 'live', 'refresh', 'stop', 'proof', 'emergencyStop'})
 REMOTE_PREFIX = ['/usr/bin/sudo', '-n', '/usr/bin/python3', '-I', '-S', '-B',
-    '/opt/tnyx-control/trusted_launcher.py', '/opt/tnyx-control', '/var/lib/tnyx-owner-authority']
+    '/var/lib/tnyx-control/trusted_launcher.py', '/var/lib/tnyx-control', '/var/lib/tnyx-owner-authority']
 
 
 def require(value, message):

@@ -10,9 +10,9 @@ USER 0:0
 WORKDIR /
 # The exact root-protected release is mounted read-only at this fixed path.
 HEALTHCHECK --interval=10s --timeout=5s --start-period=10s --retries=3 \
-  CMD ["/usr/bin/python3", "-ISB", "/opt/tnyx-control/trusted_launcher.py", "/opt/tnyx-control", "/var/lib/tnyx-owner-authority", "transport-health"]
+  CMD ["/usr/bin/python3", "-ISB", "/var/lib/tnyx-control/trusted_launcher.py", "/var/lib/tnyx-control", "/var/lib/tnyx-owner-authority", "transport-health"]
 ENTRYPOINT ["/usr/bin/python3"]
-CMD ["-ISB", "/opt/tnyx-control/trusted_launcher.py", "/opt/tnyx-control", "/var/lib/tnyx-owner-authority", "transport-watchdog"]
+CMD ["-ISB", "/var/lib/tnyx-control/trusted_launcher.py", "/var/lib/tnyx-control", "/var/lib/tnyx-owner-authority", "transport-watchdog"]
 
 FROM ${NODE_IMAGE} AS worker
 ENV COREPACK_HOME=/opt/corepack

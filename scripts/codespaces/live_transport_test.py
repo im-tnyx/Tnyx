@@ -102,8 +102,11 @@ class TransportTests(unittest.TestCase):
         with patch.dict(os.environ,self.env):
             result=transport.transmit(payload,runner)
         args, options=calls[0]
-        self.assertEqual(args[-1],'transport-live')
-        self.assertIn('/opt/tnyx-control/trusted_launcher.py',args)
+        self.assertEqual(args[5:], [
+            '--', '/usr/bin/sudo', '-n', '/usr/bin/python3', '-I', '-S', '-B',
+            '/var/lib/tnyx-control/trusted_launcher.py', '/var/lib/tnyx-control',
+            '/var/lib/tnyx-owner-authority', 'transport-live',
+        ])
         self.assertNotIn(payload['token'],' '.join(args))
         self.assertEqual(options['env']['GH_TOKEN'],'fixture-operator')
         self.assertNotIn('EXPO_TOKEN',options['env'])

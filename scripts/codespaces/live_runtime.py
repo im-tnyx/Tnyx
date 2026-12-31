@@ -26,7 +26,7 @@ from owner_authorization import SoloOwnerAuthorizationAdapter, reviewed_inputs_d
 from expo_worker import ExpoDockerWorker, DockerWorkerStop, WorkerError
 from supervision import DockerSupervisorProof, local_docker
 from watchdog import WatchdogService, run_monitored
-from live_deployment import session_home, cleanup_home
+from live_deployment import ROOT, session_home, cleanup_home
 
 
 def require(ok, reason):
@@ -295,8 +295,7 @@ class SessionWorker:
 
 
 def watchdog_mounts(config):
-    root='/opt/tnyx-control'
-    mounts={root:(root,False),config['stateDirectory']:(config['stateDirectory'],True),
+    mounts={ROOT:(ROOT,False),config['stateDirectory']:(config['stateDirectory'],True),
         '/trusted-state':(config['stateDirectory'],True),
         '/var/lib/tnyx-owner-authority':('/var/lib/tnyx-owner-authority',False),
         '/var/run/docker.sock':('/var/run/docker.sock',True)}
@@ -310,13 +309,12 @@ def assemble(config):
     ledger=TrustLedger(config['stateDirectory']);clock=lambda:datetime.now(timezone.utc)
     probe=probe_for(config)
     identity=read_protected_json(Path(config['stateDirectory'])/'watchdog.json')
-    root='/opt/tnyx-control'
     supervisor=DockerSupervisorProof(name='tnyx-preview-watchdog',container_id=identity['containerId'],
         image=config['controlImage'],control_sha=config['controlSha'],ledger=ledger,
         expected_mounts=watchdog_mounts(config),
-        expected_entrypoint=['/usr/bin/python3'],expected_command=['-ISB',root+'/trusted_launcher.py',root,
+        expected_entrypoint=['/usr/bin/python3'],expected_command=['-ISB',ROOT+'/trusted_launcher.py',ROOT,
           '/var/lib/tnyx-owner-authority','transport-watchdog'],
-        expected_healthcheck=['CMD','/usr/bin/python3','-ISB',root+'/trusted_launcher.py',root,
+        expected_healthcheck=['CMD','/usr/bin/python3','-ISB',ROOT+'/trusted_launcher.py',ROOT,
           '/var/lib/tnyx-owner-authority','transport-health'])
     return TrustedController(TARGET[1],ledger,probe,SessionWorker(config),clock,
         lock_directory=ledger.directory,supervisor=supervisor)
@@ -326,7 +324,7 @@ def create_watchdog(config, run=local_docker):
     """Explicit protected preparation starts only the credential-free supervisor."""
     state=Path(config['stateDirectory']);require_existing_ledger(state)
     identity=state/'watchdog.json'
-    root='/opt/tnyx-control';authority='/var/lib/tnyx-owner-authority'
+    authority='/var/lib/tnyx-owner-authority'
     if identity.exists():
         record=read_protected_json(identity)
         require(record.get('installDigest')==config['installDigest'],'Watchdog release differs')
@@ -352,7 +350,7 @@ def create_watchdog(config, run=local_docker):
         ]
     for destination,(source,writable) in watchdog_mounts(config).items():
         args+=['--mount',f'type=bind,src={source},dst={destination}'+('' if writable else ',readonly')]
-    args+=['--entrypoint','/usr/bin/python3',image,'-ISB',root+'/trusted_launcher.py',root,authority,'transport-watchdog']
+    args+=['--entrypoint','/usr/bin/python3',image,'-ISB',ROOT+'/trusted_launcher.py',ROOT,authority,'transport-watchdog']
     result=run(args,capture_output=True,text=True,timeout=20,check=False)
     cid=result.stdout.strip()
     require(result.returncode==0 and re.fullmatch('[a-f0-9]{64}',cid),'Watchdog creation unverified; reconcile before retry')
