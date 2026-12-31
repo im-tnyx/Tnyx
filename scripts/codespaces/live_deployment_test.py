@@ -33,6 +33,7 @@ class ImageTests(unittest.TestCase):
                 receipt=build_control_image(Path(directory),python_image='python@sha256:'+'a'*64,
                                            docker_cli_image='docker@sha256:'+'b'*64,run=run)
             self.assertEqual(receipt['imageId'],'sha256:'+'c'*64)
+            self.assertEqual(receipt['releaseMount'],'/var/lib/tnyx-control')
             self.assertFalse(receipt['liveEnabled'])
 
     def test_worker_image_prepares_pnpm_at_build_time(self):
@@ -109,6 +110,22 @@ class RootDeploymentTests(unittest.TestCase):
             return self.git(args,**kwargs)
         with self.assertRaises(InstallError):self.install_fixture(run=reject)
         self.assertFalse((self.install/'current').exists())
+
+    def test_rejects_replaceable_install_ancestors(self):
+        parent = self.root / 'parent'
+        parent.mkdir(mode=0o755)
+        self.install = parent / 'tnyx-control'
+        self.install.mkdir(mode=0o700)
+        for uid, mode in ((0, 0o775), (1000, 0o755), (1000, 0o2775)):
+            with self.subTest(uid=uid, mode=oct(mode)):
+                os.chown(parent, uid, 0)
+                parent.chmod(mode)
+                with self.assertRaisesRegex(InstallError, 'Replaceable protected path'):
+                    self.install_fixture()
+                self.assertEqual(list(self.install.iterdir()), [])
+        os.chown(parent, 0, 0)
+        parent.chmod(0o755)
+        self.assertFalse(self.install_fixture()['liveEnabled'])
 
     def test_incomplete_release_and_unsafe_git_authority_rejected(self):
         with self.assertRaises(InstallError):self.install_fixture(modules=['protected_install.py'])

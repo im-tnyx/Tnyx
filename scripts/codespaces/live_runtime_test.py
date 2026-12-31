@@ -160,6 +160,7 @@ class RuntimeTests(unittest.TestCase):
         config=dict(stateDirectory='/protected/state',source='/sealed/source',dependencies='/sealed/deps',
                     archive='/sealed/archive.tar',authHomeParent='/private/preview')
         mounts=runtime.watchdog_mounts(config)
+        self.assertEqual(mounts['/var/lib/tnyx-control'],('/var/lib/tnyx-control',False))
         self.assertEqual(mounts['/sealed/source'],('/sealed/source',False))
         self.assertEqual(mounts['/sealed/deps'],('/sealed/deps',False))
         self.assertEqual(mounts['/sealed/archive.tar'],('/sealed/archive.tar',False))

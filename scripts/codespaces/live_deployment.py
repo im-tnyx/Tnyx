@@ -19,7 +19,7 @@ import uuid
 from protected_install import ProtectedInstallation, InstallError, protected_path, _directory, _file, MODULES, read_protected_json
 
 NODE_IMAGE = 'node:24.22.3-bookworm@sha256:2f6533894e81c654764273b03a065aa3265fa50db292ba8348b6c4bb77233e98'
-ROOT = '/opt/tnyx-control'
+ROOT = '/var/lib/tnyx-control'
 
 
 def require(ok, reason):
@@ -509,6 +509,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     require(os.name == 'posix' and os.geteuid() == 0, 'Root POSIX deployment required')
     if args.operation == 'install':
+        require(args.root == Path(ROOT), 'Fixed control installation root required')
         from protected_install import MODULES, read_protected_json, require_existing_ledger
         from trust_ledger import TrustLedger
         runtime = read_protected_json(args.config)

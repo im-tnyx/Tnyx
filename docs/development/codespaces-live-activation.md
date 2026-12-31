@@ -38,7 +38,11 @@ Record the returned immutable local image IDs, Dockerfile hash and inspected ima
 
 ## 3. Install disabled protected configuration
 
-Create root-owned0700 `/opt/tnyx-control`, `/var/lib/tnyx-owner-authority`, `/var/lib/tnyx-live-state` and `/var/lib/tnyx-preview-homes`. The install root must be empty. Never reset an existing ledger or overwrite an existing installation. Provision only a public signature trust file, root-owned0600. The Codespace user's sudo policy may expose only the fixed isolated launcher command; never arbitrary Python, shell, module names or source-controlled configuration.
+Use `/var/lib/tnyx-control` for the host installation and its read-only mount at the same path inside the watchdog container. Check `/`, `/var` and `/var/lib` with `stat` and `findmnt` before creating the installation root. Verify root ownership, safe ancestor modes, real directories and the expected filesystem. Stop if an ancestor is replaceable, the mount is unexpected, or an existing release or ledger requires reconciliation. Leave managed `/opt` permissions intact.
+
+Create root-owned mode 0700 directories `/var/lib/tnyx-control`, `/var/lib/tnyx-owner-authority`, `/var/lib/tnyx-live-state` and `/var/lib/tnyx-preview-homes` for a fresh installation. Use an empty installation root and preserve any existing ledger. Provision the verified public signer trust file as root-owned mode 0600.
+
+Verify a separate Owner maintenance login before applying restricted workflow SSH access. The workflow sudo rule allows the literal command `/usr/bin/python3 -I -S -B /var/lib/tnyx-control/trusted_launcher.py /var/lib/tnyx-control /var/lib/tnyx-owner-authority` followed by one exact operation, `transport-prepare`, `transport-proof`, `transport-live`, `transport-refresh` or `transport-stop`. Verify the installed launcher before switching the workflow account to this allowlist. Confirm a fresh workflow login has no Docker group or direct socket access and denies generic sudo commands. Confirm the independent Owner maintenance and external Shutdown paths still work.
 
 Create a root-owned0600 initial runtime JSON **outside the empty install root** with the following fields. Use actual verified values, not example hashes or invented source receipts:
 
@@ -64,10 +68,10 @@ The initial source/dependency paths are inert assembly configuration until authe
 
 ```sh
 python3 -B "$VERIFIED_MAIN_CHECKOUT/scripts/codespaces/live_deployment.py" install --source "$VERIFIED_MAIN_CHECKOUT" \
-  --root /opt/tnyx-control --main-sha "$VERIFIED_MAIN_SHA" --tree "$VERIFIED_MAIN_TREE" \
+  --root /var/lib/tnyx-control --main-sha "$VERIFIED_MAIN_SHA" --tree "$VERIFIED_MAIN_TREE" \
   --config /root/tnyx-runtime.json --signature-format "$ACTUAL_SIGNATURE_FORMAT" \
   --trust-file /root/tnyx-public-signer-trust --initialize-ledger
-cmp "$proof_dir/Dockerfile" /opt/tnyx-control/live-control.Dockerfile
+cmp "$proof_dir/Dockerfile" /var/lib/tnyx-control/live-control.Dockerfile
 ```
 
 `--initialize-ledger` is only for a new empty state directory. The CLI installs exact Git blobs and launcher, hashes the executable closure, binds runtime/control/deployment installation digests and keeps Live disabled. The new `transport-*` ingress authenticates the exact Owner Actions run and immutable request artifact; it does not reuse or fabricate the legacy distinct-human authorization record. Legacy v1 remains strict. AI review sessions are advisory evidence only.
@@ -82,7 +86,7 @@ An actual external Codespace Shutdown/readback and restoration check remains sep
 
 ## 5. Prepare exact source and obtain fresh Owner approval
 
-Dispatch `codespaces_prepare` with explicit PR and exact head. Open Owner-authored same-repository Draft and Ready PRs must have current-main base. Immediately after PR3 merge, select PR3 with **head equal to current landed main**; the server verifies that this is PR3's actual merge commit. Before main advances, stop the active generation and verify Shutdown. Subsequent use requires verified delivery of the new signed main revision, preservation of the existing protected ledger, a fresh preparation and a new source grant for an eligible open PR. If main has already advanced with a running session, use the documented emergency Shutdown and reconcile cleanup before reuse.
+Dispatch `codespaces_prepare` with an explicit PR and exact head. Use a genuine, eligible, Owner-authored same-repository Draft or Ready PR based on current main. The special case for merged PR 3 applies only while its own merge commit is current main. Once main advances, including when a corrective PR lands, deliver the new signed control revision, preserve the existing protected ledger and obtain fresh preparation and a new source grant for an eligible open PR. Stop the active generation and verify Shutdown before main advances. If main has already advanced with a running session, use the documented emergency Shutdown and reconcile cleanup before reuse.
 
 Preparation never wakes the target. It authenticates the Owner run, exact source and repository-variable identity; clones only fixed-repository Git data with hooks/config helpers disabled; captures all tracked blobs; prepares frozen pnpm dependencies in an unprivileged credential-free container with lifecycle scripts/pnpmfile disabled; seals source/dependencies; creates/reconciles the independent watchdog and waits for verified health. It returns `inputsSha256`. Existing sessions must first be stopped. Every source preparation needs a fresh dispatch; a consumed envelope cannot create packages again. A source change requires a fresh package, independent advisory reviews and Owner grant.
 
