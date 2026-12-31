@@ -3,40 +3,74 @@ on:
   workflow_dispatch:
     inputs:
       operation:
-        description: Start or stop the dedicated Codespace preview runner
+        description: Protected preview operation (prepare/proof require an already running target)
         type: choice
-        options: [codespaces_live, codespaces_stop]
-        default: codespaces_live
+        options:
+          [
+            codespaces_prepare,
+            codespaces_proof,
+            codespaces_live,
+            codespaces_refresh,
+            codespaces_stop,
+            codespaces_emergency_stop,
+          ]
+        default: codespaces_stop
         required: true
       pr:
-        description: Explicit PR number for Live (unused for Stop)
+        description: Explicit same-repository PR number for prepare/Live/refresh
         type: string
-        required: false
       head:
-        description: Exact reviewed PR head for Live (unused for Stop)
+        description: Exact reviewed forty-character PR head
         type: string
-        required: false
+      generation:
+        description: Exact session generation for refresh or orderly Stop
+        type: string
+      approval:
+        description: Live/refresh Owner approval JSON from prepare receipt and advisory reviews
+        type: string
 permissions:
   contents: read
-concurrency:
-  group: codespaces-preview
-  cancel-in-progress: false
 jobs:
-  wake:
-    if: github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && inputs.operation == 'codespaces_live'
-    permissions: {}
+  identity:
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && github.run_attempt == 1
     runs-on: ubuntu-24.04
-    timeout-minutes: 1
+    timeout-minutes: 2
+    outputs:
+      owner: ${{ steps.identity.outputs.owner }}
+      slug: ${{ steps.identity.outputs.slug }}
+      project_id: ${{ steps.identity.outputs.project_id }}
     steps:
-      - name: Block Live until protected controller and hosted acceptance
+      - id: identity
+        env:
+          OWNER: ${{ vars.EXPO_OWNER }}
+          SLUG: ${{ vars.EXPO_SLUG }}
+          PROJECT: ${{ vars.EAS_PROJECT_ID }}
+          OPERATION: ${{ inputs.operation }}
         run: |
-          echo "::error::Live disabled pending independent supervision and exact-source authorization"
-          exit 1
-  stop:
-    if: github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && inputs.operation == 'codespaces_stop'
+          python3 -I -B - <<'PY'
+          import os,re
+          if os.environ['OPERATION'] in ('codespaces_prepare','codespaces_live','codespaces_refresh'):
+            assert all(re.fullmatch('[a-zA-Z0-9_-]+',os.environ[k]) for k in ('OWNER','SLUG'))
+            assert re.fullmatch('[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}',os.environ['PROJECT'])
+          with open(os.environ['GITHUB_OUTPUT'],'a') as out:
+            for name,key in (('owner','OWNER'),('slug','SLUG'),('project_id','PROJECT')):
+              if os.environ['OPERATION'] in ('codespaces_prepare','codespaces_live','codespaces_refresh'):
+                out.write(name+'='+os.environ[key]+'\n')
+          PY
+  control:
+    needs: identity
+    if: github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && github.run_attempt == 1
     environment: codespaces-trusted
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
     runs-on: ubuntu-24.04
-    timeout-minutes: 10
+    timeout-minutes: 25
+    env:
+      EXPO_OWNER: ${{ needs.identity.outputs.owner }}
+      EXPO_SLUG: ${{ needs.identity.outputs.slug }}
+      EAS_PROJECT_ID: ${{ needs.identity.outputs.project_id }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -46,21 +80,140 @@ jobs:
         with:
           node-version: '24.22.3'
           package-manager-cache: false
-      - name: Authorize main with read-only workflow token
+      - name: Authenticate exact current-main Owner dispatch
         env:
           GH_TOKEN: ${{ github.token }}
         run: node scripts/mobile/authorize.mjs
-      - name: Check dedicated target before accessing credentials
+      - name: Admit protected delivery and dedicated target before operator access
         env:
+          OPERATION: ${{ inputs.operation }}
+          DELIVERED: ${{ vars.CODESPACES_TRUSTED_DELIVERED }}
+          LIVE: ${{ vars.CODESPACES_LIVE_ENABLED }}
           SPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
           SPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
         run: |
           test "$SPACE" = orange-guide-69j74gg74vjpf5r9v
           test "$SPACE_ID" = 55382543
-      - name: Stop dedicated Codespace only (no Hybrid session attestation)
+          case "$OPERATION" in codespaces_stop|codespaces_emergency_stop) ;; *) test "$DELIVERED" = true ;; esac
+          case "$OPERATION" in codespaces_live|codespaces_refresh) test "$LIVE" = true ;; esac
+      - name: Reject stale source and missing Owner approval before explicit wake
+        if: inputs.operation == 'codespaces_live'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PR: ${{ inputs.pr }}
+          HEAD: ${{ inputs.head }}
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          node --input-type=module <<'JS'
+          import { capture, requireCurrentMain } from './scripts/mobile/common.mjs';
+          const main=requireCurrentMain(), {PR:pr,HEAD:head,APPROVAL:raw}=process.env;
+          if (!/^[1-9][0-9]*$/.test(pr??'') || !/^[a-f0-9]{40}$/.test(head??'')) throw Error('Exact source required');
+          const approval=JSON.parse(raw), p=JSON.parse(capture('gh',['api',`repos/im-tnyx/Tnyx/pulls/${pr}`]));
+          const source=(p.state==='open' && p.head.sha===head && p.base.sha===main)
+            || (p.number===3 && p.state==='closed' && p.merged===true && p.merge_commit_sha===main && head===main);
+          if (!source || p.number!==Number(pr) || p.user.id!==271889561 || p.head.repo.id!==1496080772
+            || p.base.repo.id!==1496080772 || p.base.ref!=='main'
+            || !/^[a-f0-9]{64}$/.test(approval.inputsSha256??'') || approval.residualCredentialExposureAccepted!==true
+            || !Array.isArray(approval.advisoryReviews) || approval.advisoryReviews.length!==3)
+            throw Error('Reviewed source and explicit approval required');
+          JS
+      - name: Explicit Live wake without executing the legacy host runner
+        if: inputs.operation == 'codespaces_live'
         env:
           GH_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
-          PREVIEW_OPERATION: codespaces_stop
+          TANIX_PREVIEW_CODESPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
+          TANIX_PREVIEW_CODESPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
+        run: |
+          node --input-type=module <<'JS'
+          import { ensureDedicatedPreviewAvailable } from './scripts/codespaces/wake-preview.mjs';
+          import { capture } from './scripts/mobile/common.mjs';
+          const api = async (method, path) => {
+            const value = capture('gh', ['api', '--method', method, path], {timeout:15000});
+            return method === 'GET' ? JSON.parse(value) : null;
+          };
+          await ensureDedicatedPreviewAvailable(process.env.TANIX_PREVIEW_CODESPACE,
+            process.env.TANIX_PREVIEW_CODESPACE_ID, api);
+          JS
+      - name: Create bounded public operation envelope
+        if: inputs.operation != 'codespaces_emergency_stop'
+        env:
+          OPERATION: ${{ inputs.operation }}
+          PR: ${{ inputs.pr }}
+          HEAD: ${{ inputs.head }}
+          GENERATION: ${{ inputs.generation }}
+          APPROVAL: ${{ inputs.approval }}
+        run: |
+          python3 -I -B - <<'PY'
+          from datetime import datetime, timezone, timedelta
+          import json, os
+          source = os.environ['OPERATION'] in ('codespaces_prepare','codespaces_live','codespaces_refresh')
+          request = dict(pr=int(os.environ['PR']) if source else None,
+            head=os.environ['HEAD'] if source else None,
+            expectedGeneration=os.environ['GENERATION'] or None,
+            expiresAt=(datetime.now(timezone.utc)+timedelta(minutes=19)).isoformat(),
+            approval=json.loads(os.environ['APPROVAL']) if os.environ['APPROVAL'] else None)
+          with open('operation-input.json','x') as output:json.dump(request,output)
+          PY
+      - name: Authenticate and package public request without either token
+        if: inputs.operation != 'codespaces_emergency_stop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODESPACES_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
+          CODESPACES_LIVE_ENABLED: ${{ vars.CODESPACES_LIVE_ENABLED }}
+          OPERATION: ${{ inputs.operation }}
+        run: python3 -I -B scripts/codespaces/live_transport.py "${OPERATION#codespaces_}" --request operation-input.json --package-only --output request.json
+      - name: Capture authenticated immutable dispatch envelope
+        if: inputs.operation != 'codespaces_emergency_stop'
+        id: request
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TNYX-Live-request-${{ github.run_id }}-1
+          path: request.json
+          if-no-files-found: error
+          retention-days: 7
+          archive: true
+      - name: Invoke installed trusted launcher with authenticated envelope
+        if: inputs.operation != 'codespaces_emergency_stop'
+        env:
+          GH_TOKEN: ${{ github.token }}
+          CODESPACES_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
+          CODESPACES_LIVE_ENABLED: ${{ vars.CODESPACES_LIVE_ENABLED }}
+          REQUEST_ARTIFACT_ID: ${{ steps.request.outputs.artifact-id }}
+          REQUEST_ARTIFACT_DIGEST: ${{ steps.request.outputs.artifact-digest }}
+          OPERATION: ${{ inputs.operation }}
+        run: python3 -I -B scripts/codespaces/live_transport.py "${OPERATION#codespaces_}" --package request.json --output receipt.json
+      - name: Publish safe session receipt
+        if: inputs.operation != 'codespaces_emergency_stop'
+        run: |
+          python3 -I -B - <<'PY'
+          import json, os
+          receipt=json.load(open('receipt.json'))
+          with open(os.environ['GITHUB_STEP_SUMMARY'],'a') as output:
+            output.write('```json\n'+json.dumps(receipt,sort_keys=True,indent=2)+'\n```\n')
+          PY
+      - name: Render verified preview QR without an external QR service
+        if: inputs.operation == 'codespaces_live' || inputs.operation == 'codespaces_refresh'
+        run: |
+          python3 -m pip install --disable-pip-version-check --no-deps --only-binary=:all: --require-hashes --target "$RUNNER_TEMP/tnyx-qr" -r scripts/codespaces/qr-requirements.txt
+          python3 -I -B scripts/codespaces/render_preview_qr.py --receipt receipt.json --package-dir "$RUNNER_TEMP/tnyx-qr" --output preview.svg
+      - name: Capture session QR and safe receipt
+        if: inputs.operation == 'codespaces_live' || inputs.operation == 'codespaces_refresh'
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: TNYX-Live-QR-${{ github.run_id }}
+          path: |
+            preview.svg
+            receipt.json
+          if-no-files-found: error
+          retention-days: 1
+          archive: true
+      - name: Verify external dedicated Codespace Shutdown
+        if: inputs.operation == 'codespaces_stop' || inputs.operation == 'codespaces_emergency_stop'
+        env:
+          GH_TOKEN: ${{ secrets.CODESPACES_TOKEN }}
           TANIX_PREVIEW_CODESPACE: ${{ vars.TANIX_PREVIEW_CODESPACE }}
           TANIX_PREVIEW_CODESPACE_ID: ${{ vars.TANIX_PREVIEW_CODESPACE_ID }}
         run: node scripts/codespaces/stop-preview.mjs
+      - name: Record emergency shutdown boundary
+        if: inputs.operation == 'codespaces_emergency_stop'
+        run: echo 'Emergency machine Shutdown verified. Local generation/ledger/auth-home teardown is unverified and must be reconciled before another Live.' >> "$GITHUB_STEP_SUMMARY"

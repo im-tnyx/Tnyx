@@ -53,7 +53,9 @@ class DockerWorkerStop:
         result = self.runner(['docker', 'inspect', '--type', 'container', name],
                              capture_output=True, text=True, timeout=15, check=False)
         if result.returncode == 1 and result.stderr.strip() in (
-                'Error: No such object: ' + name, 'Error: No such container: ' + name):
+                'Error: No such object: ' + name, 'Error: No such container: ' + name,
+                'Error response from daemon: No such container: ' + name,
+                'Error response from daemon: No such object: ' + name):
             return None
         if result.returncode != 0 or not result.stdout.strip():
             raise WorkerError('Docker inspection unavailable; worker absence unverified')
@@ -100,10 +102,10 @@ class ExpoDockerWorker(DockerWorkerStop):
     """
 
     def __init__(self, *, source, dependency_mounts, preview_home, image, network,
-                 health_probe, runner=local_docker):
+                 health_probe, runner=local_docker, identity=None):
         if not callable(health_probe) or not callable(runner):
             raise WorkerError('Independent Expo health probe and command runner required')
-        if not re.fullmatch(r'[^\s]+@sha256:[a-f0-9]{64}', image):
+        if not re.fullmatch(r'(?:[^\s]+@)?sha256:[a-f0-9]{64}', image):
             raise WorkerError('Digest-pinned worker image required')
         self.source = Path(source).resolve(strict=True)
         self.home = Path(preview_home).resolve(strict=True)
@@ -121,6 +123,14 @@ class ExpoDockerWorker(DockerWorkerStop):
                     or not path.is_dir() or self.home == path or self.home in path.parents):
                 raise WorkerError('Invalid dependency mount')
         self.image = image
+        self.expo_identity = identity
+        if identity is not None and (type(identity) is not dict
+                or set(identity) != {'owner', 'slug', 'projectId'}
+                or any(not isinstance(identity[k], str) or not re.fullmatch(r'[a-zA-Z0-9_-]+', identity[k])
+                       for k in ('owner', 'slug'))
+                or not isinstance(identity['projectId'], str)
+                or not re.fullmatch(r'[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}', identity['projectId'])):
+            raise WorkerError('Repository-variable Expo identity required')
         self.network = network
         self.health_probe = health_probe
         self.runner = runner
@@ -144,6 +154,7 @@ class ExpoDockerWorker(DockerWorkerStop):
         if info is None:
             return None
         if (info['Config']['Image'] != self.image
+                or self.image.startswith('sha256:') and info.get('Image') != self.image
                 or info['Config']['Cmd'] != expo_command()
                 or info['Config']['User'] != '1000:1000'
                 or not info['HostConfig']['ReadonlyRootfs']
@@ -152,20 +163,39 @@ class ExpoDockerWorker(DockerWorkerStop):
                 or info['HostConfig']['PortBindings']
                 or info['HostConfig']['RestartPolicy'].get('Name') not in ('no', '')
                 or info.get('RestartCount') != 0
-                or info['HostConfig'].get('PidMode') in ('host', 'container')
-                or info['HostConfig'].get('IpcMode') == 'host'
+                or info['HostConfig'].get('PidMode', '') != ''
+                or info['HostConfig'].get('IpcMode', '') not in ('', 'private')
+                or info['HostConfig'].get('CapAdd')
+                or info['HostConfig'].get('Devices')
+                or info['HostConfig'].get('DeviceRequests')
+                or info['HostConfig'].get('GroupAdd')
                 or info['HostConfig'].get('VolumesFrom')
                 or info['HostConfig']['Memory'] != 2 * 1024**3
                 or info['HostConfig']['MemorySwap'] != 2 * 1024**3
                 or info['HostConfig']['NanoCpus'] != 2 * 10**9
                 or info['HostConfig']['PidsLimit'] != 256
-                or 'ALL' not in info['HostConfig']['CapDrop']
-                or 'no-new-privileges' not in info['HostConfig']['SecurityOpt']
+                or info['HostConfig']['CapDrop'] != ['ALL']
+                or info['HostConfig']['SecurityOpt'] not in (['no-new-privileges'], ['no-new-privileges=true'])
                 or set(info['NetworkSettings']['Networks']) != {self.network}):
             raise WorkerError('Worker identity or isolation drift')
         forbidden_env = {'GH_TOKEN', 'GITHUB_TOKEN', 'CODESPACES_TOKEN', 'SSH_AUTH_SOCK',
                          'GITHUB_OUTPUT', 'GITHUB_ENV', 'AWS_ACCESS_KEY_ID', 'EXPO_TOKEN'}
+        allowed_env = {'PATH', 'NODE_VERSION', 'YARN_VERSION', 'HOME', 'EXPO_NO_TELEMETRY',
+                       'COREPACK_ENABLE_NETWORK', 'COREPACK_HOME', 'EXPO_NO_DOTENV', 'TNYX_APP_VARIANT'}
+        environment = dict(item.split('=', 1) for item in info['Config']['Env'])
+        identity_env = {} if self.expo_identity is None else dict(EXPO_OWNER=self.expo_identity['owner'],
+            EXPO_SLUG=self.expo_identity['slug'], EAS_PROJECT_ID=self.expo_identity['projectId'])
+        allowed_env.update(identity_env)
         if (forbidden_env & {item.split('=', 1)[0] for item in info['Config']['Env']}
+                or any(environment.get(k) != v for k, v in identity_env.items())
+                or environment.get('COREPACK_ENABLE_NETWORK', '0') != '0'
+                or environment.get('COREPACK_HOME', '/opt/corepack') != '/opt/corepack'
+                or environment.get('EXPO_NO_DOTENV', '1') != '1'
+                or environment.get('TNYX_APP_VARIANT', 'preview') != 'preview'
+                or not {item.split('=', 1)[0] for item in info['Config']['Env']} <= allowed_env
+                or len(environment) != len(info['Config']['Env'])
+                or environment.get('HOME') != '/preview-home'
+                or environment.get('EXPO_NO_TELEMETRY') != '1'
                 or any(mount['Type'] != 'bind' for mount in info['Mounts'])):
             raise WorkerError('Unrelated worker authority exposed')
         expected_mounts = {'/workspace': (str(self.source), False),
@@ -193,7 +223,7 @@ class ExpoDockerWorker(DockerWorkerStop):
         head = self._head(selected)
         if self.exists(generation, selected):
             raise WorkerError('Generation already exists')
-        args = ['create', '--name', name, '--network', self.network,
+        args = ['create', '--pull=never', '--name', name, '--network', self.network,
                 '--read-only', '--user', '1000:1000', '--cap-drop', 'ALL',
                 '--security-opt', 'no-new-privileges', '--pids-limit', '256',
                 '--memory', '2g', '--memory-swap', '2g', '--cpus', '2', '--log-driver', 'none',
@@ -203,9 +233,14 @@ class ExpoDockerWorker(DockerWorkerStop):
                 '--mount', f'type=bind,src={self.home},dst=/preview-home',
                 '--tmpfs', '/tmp:rw,nosuid,nodev,size=268435456,uid=1000,gid=1000',
                 '--tmpfs', '/workspace/apps/mobile/.expo:rw,nosuid,nodev,size=67108864,uid=1000,gid=1000',
-                '--env', 'HOME=/preview-home', '--env', 'EXPO_NO_TELEMETRY=1']
+                '--env', 'HOME=/preview-home', '--env', 'EXPO_NO_TELEMETRY=1',
+                '--env', 'EXPO_NO_DOTENV=1', '--env', 'TNYX_APP_VARIANT=preview']
         for destination, path in sorted(self.mounts.items()):
             args.extend(['--mount', f'type=bind,src={path},dst={destination},readonly'])
+        if self.expo_identity is not None:
+            for name, value in dict(EXPO_OWNER=self.expo_identity['owner'], EXPO_SLUG=self.expo_identity['slug'],
+                                    EAS_PROJECT_ID=self.expo_identity['projectId']).items():
+                args.extend(['--env', name+'='+value])
         args.extend([self.image, *expo_command()])
         created = self._run(*args).strip()
         if self.identity(generation, selected) != created:

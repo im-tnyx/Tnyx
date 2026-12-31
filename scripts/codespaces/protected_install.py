@@ -221,7 +221,7 @@ MODULES = frozenset(name + '.py' for name in (
     'production_entrypoint', 'protected_install', 'trusted_admission', 'local_session',
     'trusted_controller', 'trusted_source', 'trust_ledger', 'owner_authorization',
     'expo_worker', 'remote_stop', 'github_remote', 'process_runtime', 'watchdog',
-    'supervision', 'launcher_proof'))
+    'supervision', 'launcher_proof', 'live_runtime', 'live_deployment', 'live_proof'))
 
 
 def read_protected_json(path):

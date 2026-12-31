@@ -6,14 +6,16 @@ import re
 import subprocess
 
 SIGNING_ONLY = {'scripts/native/hosted-qa.py', 'scripts/native/isolated-qa.py',
-    'scripts/native/isolated_qa_test.py', 'scripts/native/native_contract_test.py','scripts/native/android-ci.py', 'scripts/native/android_ci_test.py','.github/workflows/mobile-qa-build.yml', '.github/workflows/mobile.yml',
+    'scripts/native/isolated_qa_test.py', 'scripts/native/native_contract_test.py','scripts/native/android-ci.py', 'scripts/native/android_ci_test.py',
     'scripts/native/sign-ios.py', 'scripts/native/ios_signing.py', 'scripts/native/ios_signing_test.py',
     'scripts/native/ios-source.mjs', 'scripts/native/tests/ios-admission.test.mjs',
     'scripts/native/ios-ci-scope.py', 'scripts/native/ios_scope_test.py'}
 
 
 def needs_compile(paths):
-    return not paths or any(p not in SIGNING_ONLY and not p.startswith('docs/') for p in paths)
+    return not paths or any(p not in SIGNING_ONLY and not p.startswith(
+        ('docs/', '.ai/', 'scripts/codespaces/')) and p != '.github/workflows/expo-pr-preview.yml'
+        for p in paths)
 
 
 def main():

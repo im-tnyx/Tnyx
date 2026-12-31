@@ -32,7 +32,7 @@ class DockerSupervisorProof:
                  expected_healthcheck, runner=local_docker, clock=None):
         if (not re.fullmatch(r'[a-zA-Z0-9][a-zA-Z0-9_.-]{2,80}', name)
                 or not re.fullmatch(r'[a-f0-9]{64}', container_id)
-                or not re.fullmatch(r'[^\s]+@sha256:[a-f0-9]{64}', image)
+                or not re.fullmatch(r'(?:[^\s]+@)?sha256:[a-f0-9]{64}', image)
                 or not re.fullmatch(r'[a-f0-9]{40}', control_sha)
                 or not callable(runner) or not isinstance(expected_mounts, dict)
                 or '/trusted-state' not in expected_mounts
@@ -112,6 +112,7 @@ class DockerSupervisorProof:
             raise SupervisionError('Watchdog state or heartbeat unverifiable') from error
         if (info['Id'] != self.container_id or info['Name'] != '/' + self.name
                 or info['Config']['Image'] != self.image
+                or self.image.startswith('sha256:') and info.get('Image') != self.image
                 or info['Config']['Entrypoint'] != self.expected_entrypoint
                 or info['Config']['Cmd'] != self.expected_command
                 or info['Config']['Healthcheck']['Test'] != self.expected_healthcheck

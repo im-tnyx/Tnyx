@@ -10,31 +10,11 @@ Use Node 24.22.3 and the repository's pinned pnpm 10.34.10. Commands below run a
 
 ## Codespace Live
 
-Open a Codespace on the branch you want to preview and run VS Code **Tasks Ã¢â€ â€™ Start Expo Runner**, or:
+The legacy host startup command is disabled. Use the protected **TNYX EXPO PREVIEW** control-plane workflow after normal PR3 delivery and the separately approved hosted proof. Follow the complete [protected installation, activation and acceptance runbook](codespaces-live-activation.md).
 
-```sh
-node scripts/codespaces/start-codespace-expo.mjs
-```
+The candidate integrates explicit same-repository PR/exact-SHA selection, Solo Owner v2 with advisory independent reviews, frozen isolated dependency preparation, protected controller/watchdog, per-generation Expo authority homes, official Expo-managed tunnel health, managed preview URL/QR, running-only refresh/reuse and verified orderly Stop. Existing trusted main remains controlling until legitimate delivery. Neither local Docker fixtures nor signed publication constitute hosted Codespace or physical Expo Go acceptance.
 
-The runner installs frozen pnpm dependencies and starts the existing Expo Go tunnel on port 8084. Use the QR/Expo URL from the terminal. Stop it with Ctrl+C before syncing:
-
-```sh
-node scripts/codespaces/pull-latest-pr.mjs 3
-```
-
-PR sync requires a clean checkout on that same open, owner-authored Tnyx PR branch. It verifies repository/owner IDs, captures and rechecks the exact head, and permits only a fast-forward. It never resets, stashes, switches branches, or discards work. Restart the runner afterward. A crashed runner can leave `apps/mobile/.expo/runner`; check its recorded PID and running processes before removing that directory manually.
-
-After merging this setup, **Actions Ã¢â€ â€™ Codespaces Live** accepts `operation`: `codespaces_live` starts or wakes the runner in a dedicated owner Codespace on `main`, and `codespaces_stop` cleanly stops that dedicated Codespace and polls until `Shutdown` (`ALREADY_STOPPED` if already shut down). In the `codespaces-trusted` Environment set:
-
-| Name                         | Value                                                                 |
-| ---------------------------- | --------------------------------------------------------------------- |
-| `CODESPACES_TOKEN`           | Secret with access to the dedicated Codespace and repository metadata |
-| `TANIX_PREVIEW_CODESPACE`    | Actual Codespace name                                                 |
-| `TANIX_PREVIEW_CODESPACE_ID` | Actual numeric Codespace ID                                           |
-
-`false` or missing values stop remote launch/stop with an error. This does not affect manual local preview. Live now validates immutable target identity, explicitly starts a `Shutdown` Codespace through the API, and waits for verified `Available` state before SSH. Already-available or starting targets are not started again; unexpected states, changed identity and timeout stop the request. This bounded startup wait is not periodic PR refresh or automatic wake after Stop.
-
-The remote checkout for `codespaces_live` must be `/workspaces/Tnyx`, clean and on `main`. The action verifies the selected Codespace's owner/repository, fast-forwards to the dispatched main SHA, and requests a detached runner. Open the Codespace terminal and read `apps/mobile/.expo/runner.log` for the actual startup outcome and QR. A launch request alone is not a running-preview verdict. Existing runner locks require manual inspection; the action never kills an editing session. Hosted PR-source execution for live Metro is deliberately absent; use a separate PR Codespace for local PR previews.
+Live is disabled until protected installation, actual hosted credential-free proof, reviewed configuration and explicit Owner activation. Preparation/proof/refresh never wake a Codespace. Only explicit Live may wake the exact dedicated preview target. An emergency machine Shutdown has a separate operation and does not claim ledger/auth-home cleanup. Reviewed source can access its Expo worker credentials under the accepted Hybrid model; this is not credential isolation.
 
 ## EAS preview and automatic main Projects card
 
