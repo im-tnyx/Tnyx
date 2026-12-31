@@ -1,12 +1,7 @@
 # Current task router
 
-- Repository: `im-tnyx/Tnyx` (1496080772), existing Draft PR3 only.
-- Published starting head/main: `53e90a86301ab2970a397c5207d55626a9a6c4d9` / `76942b9b5e68b423799a848771a66af0e8423ebe`.
-- Active task: [Codespaces trusted delivery](tasks/active/pr3-codespaces-trusted-delivery.md). Implementation/local validation complete; protected delivery and Owner acceptance pending. The existing `tnyx-pr3-ios-parallel` workspace uses detached commits, published only to the existing PR3 branch.
-- Owner approved deferring actual hosted Codespaces lifecycle and physical Expo Go acceptance until after legitimate protected PR3 merge. No merge is authorized. Two-PR strategy remains unchanged.
-- Completed native acceptance: hosted Android dual-ABI APK and Android16 x86_64 emulator offline/navigation/restart; iOS simulator launch and unsigned device compilation. Apple signing implementation exists; genuine Apple signing and physical-device acceptance remain pending.
-- Completed candidate: Solo Owner v2, authenticated production transport/controller/worker/watchdog, protected installation, exact source/frozen dependencies, managed URL/local QR and orderly generation Stop. Local validation:185 Codespaces,132 native and34 mobile JavaScript tests; six real Docker lifecycle cases plus healthy reuse; dependency/mount/home-cleanup and synthetic QR fixtures. Hosted Codespaces/Expo results are not claimed.
-- Evidence: `G:/LocalCloud/storage/evidence/Tnyx/PR3-CODESPACES-TRUSTED-DELIVERY-01`. See active brief and receipts for actual PASS/FAIL/PENDING results.
-- Delivery: one Owner-signed non-force PR3 publication is authorized after final hash-bound reviews. Read the external SIGNED-PUBLICATION-RECEIPT.md and live PR3 for actual resulting SHA/checks; this pre-publication checkpoint does not claim publication. Next after delivery: normal governance review, then separately approved post-merge activation. OTA/EAS/Main Projects Card requirements remain open PR3 scope.
-
-No Codespace operation, Expo credential access, new PR, governance bypass or merge is authorized by this task record. Historical readiness decision proposals are superseded by the Owner's sequencing approval above.
+- Repository `im-tnyx/Tnyx`, existing Draft [PR #3](https://github.com/im-tnyx/Tnyx/pull/3). Active brief: [Expo delivery completion](tasks/active/pr3-expo-delivery-completion.md).
+- Verified starting head `cd0c6aaa289d876ddad3d56bf585ea71e6a3052c` and main `76942b9b5e68b423799a848771a66af0e8423ebe`. The external signed-publication receipt records the resulting SHA and actual CI.
+- Native Android/iOS and [trusted Codespaces delivery](tasks/active/pr3-codespaces-trusted-delivery.md) milestones are preserved. Local validation covers credential-free OTA exports and cloud contracts. EAS cloud completion, Main Card publication, OTA/device loading and hosted Codespaces activation need separate execution.
+- Owner approved distinct Main Card project configuration, protected approval for each EAS source SHA, and post-merge hosted Expo acceptance. Governance, environment configuration and genuine Apple/physical device prerequisites remain open.
+- Evidence: `G:/LocalCloud/storage/evidence/Tnyx/PR3-EXPO-DELIVERY-COMPLETION-01`. No merge, Expo account access, additional project creation or hosted Expo run authorized here.

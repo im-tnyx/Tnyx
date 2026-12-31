@@ -13,15 +13,23 @@ on:
             codespaces_refresh,
             codespaces_stop,
             codespaces_emergency_stop,
+            publish_update,
+            publish_draft_update,
+            build_preview,
           ]
         default: codespaces_stop
         required: true
       pr:
-        description: Explicit same-repository PR number for prepare/Live/refresh
+        description: Same-repository PR number (empty for a main EAS build)
         type: string
       head:
-        description: Exact reviewed forty-character PR head
+        description: Exact reviewed source SHA for PR selection or main EAS build
         type: string
+      platform:
+        description: OTA or EAS platform (iOS cloud preview uses Simulator)
+        type: choice
+        options: [all, android, ios]
+        default: all
       generation:
         description: Exact session generation for refresh or orderly Stop
         type: string
@@ -31,8 +39,20 @@ on:
 permissions:
   contents: read
 jobs:
+  expo:
+    if: contains(fromJSON('["publish_update","publish_draft_update","build_preview"]'), inputs.operation) && github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == github.triggering_actor && github.run_attempt == 1
+    permissions:
+      contents: read
+      actions: read
+      pull-requests: read
+    uses: ./.github/workflows/eas-preview.yml
+    with:
+      operation: ${{ inputs.operation }}
+      pr_number: ${{ inputs.pr }}
+      head: ${{ inputs.head }}
+      platform: ${{ inputs.platform }}
   identity:
-    if: github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && github.run_attempt == 1
+    if: startsWith(inputs.operation, 'codespaces_') && github.ref == 'refs/heads/main' && github.repository_id == '1496080772' && github.actor_id == '271889561' && github.actor == 'im-tnyx' && github.triggering_actor == github.actor && github.run_attempt == 1
     runs-on: ubuntu-24.04
     timeout-minutes: 2
     outputs:

@@ -43,3 +43,7 @@ Trusted root administration and controller Docker authority remain part of the a
 ## LIVE-TOOLS-01 - Small QR formatting dependency
 
 Managed session URLs are rendered locally with pure-Python qrcode8.2 using its SHA256-pinned wheel, no transitive dependencies, no account token and no external QR web service. This is a workflow formatting tool, not an app/runtime/signing dependency. Keep its wheel pin reviewed; do not replace it with an unpinned npx/pip download or send session URLs to third-party QR services. The renderer is validated with a synthetic URL; actual hosted QR/phone scanning remains acceptance.
+
+## EAS preview credential exposure
+
+Each approved source SHA may be evaluated during authenticated EAS CLI execution and may run build hooks on Expo's preview workers. Restrict the token and remote Android credentials to preview work. Record the reviewed SHA, remove its protected approval after the run and rotate preview credentials on suspected exposure. Reassess this decision if Expo offers a Git-ref build route with equivalent artifact verification and narrower credential access.

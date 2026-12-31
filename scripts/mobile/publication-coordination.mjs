@@ -3,7 +3,10 @@
 const cardBranch =
   /^expo-go-preview(?:-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/;
 
-export function requireManualCardCompatibility(branches) {
+export function requireManualCardCompatibility(
+  branches,
+  dedicatedCardVerified = false,
+) {
   if (
     !Array.isArray(branches) ||
     branches.some((branch) => typeof branch?.name !== 'string')
@@ -15,7 +18,10 @@ export function requireManualCardCompatibility(branches) {
   if (new Set(branches.map((branch) => branch.name)).size !== branches.length) {
     throw new Error('Ambiguous Expo branch inventory.');
   }
-  if (branches.some((branch) => cardBranch.test(branch.name))) {
+  if (
+    !dedicatedCardVerified &&
+    branches.some((branch) => cardBranch.test(branch.name))
+  ) {
     throw new Error(
       'Manual OTA is blocked while an Expo Go Projects card branch exists: branch-order compatibility is unverified.',
     );
@@ -23,6 +29,7 @@ export function requireManualCardCompatibility(branches) {
   if (
     branches.some(
       (branch) =>
+        !(dedicatedCardVerified && cardBranch.test(branch.name)) &&
         branch.name !== 'tnyx-preview' &&
         !/^pr-draft-[1-9][0-9]*$/.test(branch.name),
     )

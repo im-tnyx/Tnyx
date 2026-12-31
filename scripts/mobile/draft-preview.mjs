@@ -23,6 +23,7 @@ import {
 import { verifyOtaBundle } from '../mobile/main-card.mjs';
 import { validatePR } from '../codespaces/pull-latest-pr.mjs';
 import {
+  cardProject,
   requireHostedProject,
   requirePreviewConfig,
   requireRuntimeProject,
@@ -139,12 +140,18 @@ export function assertUnmapped(channels, branch, branchId) {
     const mapping = JSON.parse(channel.branchMapping || '{}');
     assert.equal(mapping.version, 0, 'Unsupported EAS branch mapping version.');
     assert(Array.isArray(mapping.data), 'Invalid EAS channel mapping data.');
-    const names = Array.isArray(channel.updateBranches)
-      ? channel.updateBranches.map((b) => b?.name)
-      : [];
-    const ids = Array.isArray(channel.updateBranches)
-      ? channel.updateBranches.map((b) => b?.id)
-      : [];
+    if (
+      mapping.data.some(
+        (entry) =>
+          !entry || typeof entry.branchId !== 'string' || !entry.branchId,
+      ) ||
+      !Array.isArray(channel.updateBranches) ||
+      channel.updateBranches.some((entry) => !entry?.name || !entry?.id) ||
+      channel.name === branch
+    )
+      throw Error('Invalid or conflicting Draft channel inventory.');
+    const names = channel.updateBranches.map((b) => b.name);
+    const ids = channel.updateBranches.map((b) => b.id);
     if (
       names.includes(branch) ||
       (branchId &&
@@ -169,7 +176,11 @@ export function requireIsolation(eas, branch, phase, list = readEasPages) {
     const matches = list(eas, 'branch:list', 50, (v) => v).filter(
       (b) => b?.name === branch,
     );
-    if (matches.length > 1 || (phase === 'after' && matches.length !== 1)) {
+    if (
+      matches.some((b) => typeof b.id !== 'string' || !b.id) ||
+      matches.length > 1 ||
+      (phase === 'after' && matches.length !== 1)
+    ) {
       throw new Error('Could not verify a unique Draft OTA branch.');
     }
     const channels = list(eas, 'channel:list', 25, (v) => v?.currentPage);
@@ -240,7 +251,7 @@ export function requireReadyDestination(eas, phase, list = readEasPages) {
   }
 }
 
-function readEasPages(eas, command, limit, extract, env, cwd) {
+export function readEasPages(eas, command, limit, extract, env, cwd) {
   const result = [];
   for (let offset = 0; offset < 10_000; offset += limit) {
     const raw = JSON.parse(
@@ -769,7 +780,13 @@ if (
       if (operation === 'publish_draft_update')
         requireIsolation(eas, branch, 'before', listFn);
       else requireReadyDestination(eas, 'before', listFn);
-      requireManualCardCompatibility(listFn(eas, 'branch:list', 50, (v) => v));
+      const dedicated = cardProject(process.env);
+      if (dedicated)
+        await requireHostedProject(dedicated, process.env.EXPO_TOKEN);
+      requireManualCardCompatibility(
+        listFn(eas, 'branch:list', 50, (v) => v),
+        Boolean(dedicated),
+      );
       // Inventory calls can take time: recheck both refs before publication.
       if (requireCurrentMain() !== publisherHead)
         throw new Error('Publisher main changed.');
@@ -804,7 +821,10 @@ if (
       if (operation === 'publish_draft_update')
         requireIsolation(eas, branch, 'after', listFn);
       else requireReadyDestination(eas, 'after', listFn);
-      requireManualCardCompatibility(listFn(eas, 'branch:list', 50, (v) => v));
+      requireManualCardCompatibility(
+        listFn(eas, 'branch:list', 50, (v) => v),
+        Boolean(dedicated),
+      );
       requireCurrentMain();
       selectOtaPreview(prNumber, operation, ghApi, head, base, publisherHead);
       const updates = JSON.parse(result.stdout || '[]');

@@ -191,10 +191,11 @@ export function selectCardBranch(
   if (!['all', 'android', 'ios'].includes(platform)) {
     throw Error('Invalid Expo Go platform.');
   }
-  if (cardBranch.test(branches[0]?.name ?? '')) return branches[0].name;
+  if (branches.length === 1 && cardBranch.test(branches[0]?.name ?? ''))
+    return branches[0].name;
   if (branches.length !== 0) {
     throw Error(
-      'Expo branch ordering is unverified; cannot put a new Projects card ahead of an existing branch.',
+      'Card-only project requires zero branches or one existing card branch; ordering is unverified.',
     );
   }
   if (platform !== 'all') throw Error('Projects card needs --platform all.');
@@ -209,6 +210,7 @@ export function verifyCardLaunch(branches, branch, platform, sdkVersion, head) {
   if (
     !Array.isArray(branches) ||
     !cardBranch.test(branch) ||
+    branches.length !== 1 ||
     branches[0]?.name !== branch ||
     !Array.isArray(branches[0]?.updates)
   ) {
@@ -217,7 +219,7 @@ export function verifyCardLaunch(branches, branch, platform, sdkVersion, head) {
     );
   }
   const platforms = platform === 'all' ? ['android', 'ios'] : [platform];
-  return platforms.map((target) => {
+  const updates = platforms.map((target) => {
     const update = branches[0].updates.find(
       (u) => String(u?.platform).toLowerCase() === target,
     );
@@ -238,6 +240,9 @@ export function verifyCardLaunch(branches, branch, platform, sdkVersion, head) {
       runtime: update.runtime.version,
     };
   });
+  if (new Set(updates.map((update) => update.group)).size !== 1)
+    throw Error('Main card platforms differ in update group.');
+  return updates;
 }
 
 function readExpoPublicConfig(project, execute = execFileSync) {

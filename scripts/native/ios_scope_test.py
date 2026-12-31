@@ -14,6 +14,14 @@ class ScopeTests(unittest.TestCase):
             self.assertTrue(scope.needs_compile([path]))
         self.assertTrue(scope.needs_compile([]))
 
+    def test_expo_delivery_with_identical_native_jobs(self):
+        before = 'name: CI\non: push\njobs:\n  native: x\n  check:\n    run: tests'
+        after = before.replace('name: CI','name: TNYX MOBILE CI').replace('run: tests','run: card')
+        self.assertEqual(scope.native_jobs(before), scope.native_jobs(after))
+        self.assertNotEqual(scope.native_jobs(before), scope.native_jobs(after.replace('native: x','native: y')))
+        self.assertFalse(scope.needs_compile(['apps/mobile/eas.json','.github/workflows/mobile.yml'], True))
+        self.assertTrue(scope.needs_compile(['apps/mobile/app.config.js'], True))
+
     def test_control_plane_changes_preserve_accepted_native_compilation(self):
         self.assertFalse(scope.needs_compile(['scripts/codespaces/live_runtime.py',
             '.github/workflows/expo-pr-preview.yml','.ai/current.md']))

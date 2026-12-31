@@ -58,7 +58,7 @@ export function requireHostedProjectMetadata(metadata, project) {
   return metadata;
 }
 
-export async function requireHostedProject(project, token, request = fetch) {
+async function expoQuery(token, query, variables, request) {
   if (typeof token !== 'string' || !token.trim()) {
     throw new Error('Expo token unavailable in trusted publisher.');
   }
@@ -71,30 +71,131 @@ export async function requireHostedProject(project, token, request = fetch) {
         'content-type': 'application/json',
       },
       body: JSON.stringify({
-        query:
-          'query TnyxProjectIdentity($appId: String!) { app { byId(appId: $appId) { id fullName } } }',
-        variables: { appId: project.EAS_PROJECT_ID },
+        query,
+        variables,
       }),
       signal: AbortSignal.timeout(30_000),
     });
     if (!response.ok) throw new Error('response');
     const payload = await response.json();
     if (payload.errors?.length) throw new Error('graphql');
-    return requireHostedProjectMetadata(payload.data?.app?.byId, project);
+    return payload.data?.app?.byId;
   } catch {
     // Never echo the response or token. A failed lookup cannot authorize publication.
     throw new Error('Authenticated Expo project identity check failed.');
   }
 }
 
+export async function requireHostedProject(project, token, request = fetch) {
+  const app = await expoQuery(
+    token,
+    'query TnyxProjectIdentity($appId: String!) { app { byId(appId: $appId) { id fullName } } }',
+    { appId: project.EAS_PROJECT_ID },
+    request,
+  );
+  return requireHostedProjectMetadata(app, project);
+}
+
+export async function requireCloudEnvironment(project, token, request = fetch) {
+  // Use the regular environmentVariables field used by the pinned CLI. Read only
+  // public identity values; inventory checks never request file contents.
+  const app = await expoQuery(
+    token,
+    `query TnyxPreviewEnvironment($appId:String!,$names:[String!],$env:EnvironmentVariableEnvironment) {
+    app { byId(appId:$appId) { id fullName
+      inventory:environmentVariables(environment:$env) { name type visibility }
+      identity:environmentVariables(filterNames:$names,environment:$env) { name scope type visibility value }
+      ownerAccount { environmentVariables(environment:$env) { name type visibility } }
+    } }
+  }`,
+    {
+      appId: project.EAS_PROJECT_ID,
+      names: Object.keys(project),
+      env: 'preview',
+    },
+    request,
+  );
+  requireHostedProjectMetadata(app, project);
+  const shared = app.ownerAccount?.environmentVariables;
+  if (
+    !Array.isArray(shared) ||
+    !Array.isArray(app.inventory) ||
+    !Array.isArray(app.identity) ||
+    [...shared, ...app.inventory].some(
+      (v) =>
+        v?.visibility !== 'PUBLIC' ||
+        v.type !== 'STRING' ||
+        !(
+          Object.hasOwn(project, v.name) ||
+          /^EXPO_PUBLIC_[A-Z0-9_]+$/.test(v.name)
+        ),
+    )
+  )
+    throw Error('Preview environment contains unreviewed build inputs.');
+  if (
+    shared.some((v) => Object.hasOwn(project, v.name)) ||
+    app.identity.length !== 3 ||
+    Object.entries(project).some(
+      ([name, value]) =>
+        !app.identity.some(
+          (v) =>
+            v.name === name &&
+            v.scope === 'PROJECT' &&
+            v.visibility === 'PUBLIC' &&
+            v.type === 'STRING' &&
+            v.value === value,
+        ),
+    )
+  )
+    throw Error(
+      'Cloud preview public identity differs from the repository configuration.',
+    );
+}
+
+export function cardProject(env) {
+  const primary = requireRuntimeProject(env);
+  if (!env.EXPO_CARD_SLUG && !env.EAS_CARD_PROJECT_ID) return null;
+  const card = requireRuntimeProject({
+    ...primary,
+    EXPO_SLUG: env.EXPO_CARD_SLUG,
+    EAS_PROJECT_ID: env.EAS_CARD_PROJECT_ID,
+  });
+  if (
+    card.EAS_PROJECT_ID === primary.EAS_PROJECT_ID ||
+    card.EXPO_SLUG === primary.EXPO_SLUG
+  )
+    throw Error(
+      'The main card requires a distinct project in the configured Expo account.',
+    );
+  return card;
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
 ) {
-  if (process.argv[2] !== 'emit' || !process.env.GITHUB_OUTPUT) {
+  if (
+    !['emit', 'emit-card', 'emit-preview'].includes(process.argv[2]) ||
+    !process.env.GITHUB_OUTPUT
+  ) {
     throw new Error('Use emit in the trusted admission job.');
   }
-  const project = requireRuntimeProject();
+  const project =
+    process.argv[2] === 'emit-card'
+      ? cardProject(process.env)
+      : requireRuntimeProject();
+  if (process.argv[2] === 'emit-preview') {
+    const card = cardProject(process.env);
+    if (card)
+      appendFileSync(
+        process.env.GITHUB_OUTPUT,
+        `card_slug=${card.EXPO_SLUG}\ncard_project=${card.EAS_PROJECT_ID}\n`,
+      );
+  }
+  if (!project) {
+    console.log('::notice::Main Card pending dedicated project configuration.');
+    process.exit(0);
+  }
   appendFileSync(
     process.env.GITHUB_OUTPUT,
     `owner=${project.EXPO_OWNER}\nslug=${project.EXPO_SLUG}\nproject_id=${project.EAS_PROJECT_ID}\n`,
