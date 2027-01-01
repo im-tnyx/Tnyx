@@ -2,20 +2,14 @@ import { Slot } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { Text, View } from 'react-native';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
-import { ThemeProvider, useTheme } from '../theme/ThemeProvider';
-import { AppText, ScreenScaffold } from '../components/ui';
+import { ThemeProvider, useTheme } from '../core/theme';
+import WelcomeRoute from './welcome';
 function DevelopmentLayout() {
   const t = useTheme();
   return (
     <>
       <StatusBar style={t.mode === 'dark' ? 'light' : 'dark'} />
-      {t.hydrated ? (
-        <Slot />
-      ) : (
-        <ScreenScaffold>
-          <AppText>Loading appearance…</AppText>
-        </ScreenScaffold>
-      )}
+      {t.hydrated ? <Slot /> : <WelcomeRoute />}
     </>
   );
 }

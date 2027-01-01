@@ -1,5 +1,5 @@
 # Current task router
 
-- Repository `im-tnyx/Tnyx`. Continue [EXPO-FINAL-CORRECTION-01](tasks/active/expo-final-correction.md) locally on `feat/onboarding` at base `ba6b609e9ae326c71d4f7d1cc33495999913f02e`. Verify the actual local candidate and remote main again at handoff.
-- PRs #3, #4 and #5 are merged. The [older cleanup](tasks/active/pr3-repository-independence.md) and [Expo delivery](tasks/active/pr3-expo-delivery-completion.md) briefs are historical. Explicit Shared is now the target. Preserve the primary project.
-- Keep the correction uncommitted. Onboarding planning, signed publication, protected governance review, configuration and [hosted acceptance](../docs/development/mobile-builds.md#owner-activation-checklist) require their own authority. No active delivery PR is implied.
+- Repository `im-tnyx/Tnyx` on `feat/onboarding`. Read the [TNYX-ONBOARDING-01 checkpoint](tasks/active/tnyx-onboarding-01.md) and verify the current branch and remote before continuing.
+- The [Expo correction](tasks/active/expo-final-correction.md) precedes the UI changes on this branch. The owner subsequently authorized signed commits and a feature-branch push. Preserve the primary project and the explicit Shared target.
+- PRs #3, #4 and #5 are historical. The protected workflows still need owner review before merge. No new PR, merge, live authentication, configuration change or [hosted activation](../docs/development/mobile-builds.md#owner-activation-checklist) was authorized.

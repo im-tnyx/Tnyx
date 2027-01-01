@@ -1,6 +1,6 @@
 # TNYX documentation design
 
-**Document Status:** Canonical Live Doc · **Last source verification:** 2026-12-17 · **Owner:** Documentation architecture · **Truth boundary:** presentation and information structure only. [Runtime source](../../apps/mobile/src/theme/README.md) owns implemented behavior; [visual design](DESIGN.md) owns the mobile app. This document does not approve app colors, features or release readiness.
+**Document Status:** Canonical Live Doc · **Last source verification:** 2026-12-17 · **Owner:** Documentation architecture · **Truth boundary:** presentation and information structure only. [Runtime source](../../apps/mobile/src/core/theme/README.md) owns implemented behavior; [visual design](DESIGN.md) owns the mobile app. This document does not approve app colors, features or release readiness.
 
 [Repository](../../README.md) · [Product](../product/workout-app.md) · [Architecture](../architecture/mobile-foundation.md) · [Preview](../development/mobile-preview.md)
 
@@ -43,7 +43,7 @@ Do not paste one template into every file. The current document's audience and a
 6. Use GitHub alerts only for a real decision gate, risk or implementation boundary. Do not stack alerts or repeat the same warning on every page.
 7. Use fenced code blocks with an explicit language. Commands must name their working directory or context and must be checked against current scripts before being presented as runnable.
 
-Preserve document ownership: product requirements live in [product](../product/workout-app.md), architecture and ADRs in [mobile foundation](../architecture/mobile-foundation.md), local data and backup in [data ownership](../architecture/data-ownership-and-backup.md), app visuals in [DESIGN](DESIGN.md), Theme APIs in the [module README](../../apps/mobile/src/theme/README.md), and test steps in the [preview guide](../development/mobile-preview.md). Link to the owner instead of copying its contract.
+Preserve document ownership: product requirements live in [product](../product/workout-app.md), architecture and ADRs in [mobile foundation](../architecture/mobile-foundation.md), local data and backup in [data ownership](../architecture/data-ownership-and-backup.md), app visuals in [DESIGN](DESIGN.md), Theme APIs in the [module README](../../apps/mobile/src/core/theme/README.md), and test steps in the [preview guide](../development/mobile-preview.md). Link to the owner instead of copying its contract.
 
 ## Diagrams and assets
 

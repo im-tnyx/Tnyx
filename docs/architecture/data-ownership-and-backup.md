@@ -4,7 +4,7 @@
 
 <kbd>DATA CONTRACTS</kbd> &nbsp; <kbd>DOCUMENTATION</kbd> &nbsp; <kbd>FUTURE FEATURES DEFERRED</kbd>
 
-**Purpose:** define privacy boundaries and recoverable local data. **Status:** local primary data, Auth-only Supabase and encrypted user-controlled backups are approved requirements; PRODUCT-04 accepts account-optional production without changing Auth-only infrastructure authority. Mechanisms below are proposed/deferred; only appearance preferences currently persist.
+**Purpose:** define privacy boundaries and recoverable local data. **Status:** local primary data, Auth-only Supabase and encrypted user-controlled backups are approved requirements; PRODUCT-04 accepts account-optional production without changing Auth-only infrastructure authority. Production mechanisms below remain deferred. Development storage covers appearance preferences and one optional sample onboarding draft.
 
 [Product](../product/workout-app.md) · [Architecture and ADRs](mobile-foundation.md) · [Preview limits](../development/mobile-preview.md) · [Documentation design](../design/DOCUMENTATION_DESIGN.md)
 
@@ -26,7 +26,11 @@
 
 ## 01 / Ownership and authentication
 
-Current implementation persists only non-secret appearance preferences, owned technically by the [Theme README](../../apps/mobile/src/theme/README.md). The workout/account/backup contracts below are future requirements/proposals, not an implemented database. Appearance storage must not be treated as fitness persistence, credential storage or encryption evidence.
+The [Theme README](../../apps/mobile/src/core/theme/README.md) describes appearance preferences. The development-only onboarding launcher separately supports a single optional sample draft. The workout, account and backup contracts below remain future requirements or proposals.
+
+**Sample onboarding draft.** Welcome keeps answers in memory. In Appearance → Onboarding preview, Local draft defaults to Off. Guest runs keep answers in memory even if the launcher has Device selected. Device explicitly enables unencrypted AsyncStorage for a registered sample run at `tnyx.preview.onboarding.v1`. Use synthetic values only. The [format](../../apps/mobile/src/features/onboarding/preview/checkpoint.ts) stores a version, sample scenario, furthest step ID, sample username, name, calendar date, sex, unit choices, height, weight, activity and goal. It excludes sign-in and recovery fields, codes, passwords, mobile numbers and sessions. A scenario controls only which questions the preview displays.
+
+Resume is an explicit launcher action. A temporary run cannot overwrite an existing draft. Go to Home in a Device run or a confirmed Clear draft removes only this key. Back from the summary keeps the draft at the final active question. Failed deletion requires retry. An abrupt process kill may lose pending edits. This is local development storage with no cloud sync, production owner binding, encryption or OS backup guarantees.
 
 | Boundary | Proposed behavior |
 | --- | --- |
@@ -216,7 +220,7 @@ See [Expo SQLite limitations](https://github.com/expo/expo/blob/main/docs/pages/
 | Proposed private avatar bucket | Optional owner-owned image; initials rendered locally by default |
 | Proposed lifecycle authority | Server-owned activation/incomplete state; storage representation and minimal enforcement mechanism require review |
 
-`profiles.id` is a proposed immutable foreign/primary key to the Auth user. PRODUCT-04 previously proposed username/full_name for private profile completion. Mandatory Username completion is superseded by [Owner-selected optional Username Option C](mobile-foundation.md#identity-policy-deferral); it is not required for Signup, Login, Account Ready or Guest use. Full Name and other private-profile proposals remain separately gated, distinct from authentication and local workout access. DOB/calculation sex placement, necessity and requiredness remain privacy/age decisions, not mandatory account activation inputs; optional Health Concerns is never an activation requirement. Nullable/incomplete representation must be decided before DDL. Mobile and Avatar remain optional. No email, password, OTP or session token is duplicated in profiles. Mobile is optional contact data, not a verified phone factor. Name initials need no image resource.
+`profiles.id` is a proposed immutable foreign/primary key to the Auth user. PRODUCT-04 previously proposed username/full_name for private profile completion. Mandatory Username completion is superseded by [Owner-selected optional Username Option C](mobile-foundation.md#identity-policy-deferral); it is not required for Signup, Login, Account Ready or Guest use. The required Username step in the registered UI preview checks format in memory only. It grants no storage or collection authority. Full Name and other private-profile proposals remain separately gated, distinct from authentication and local workout access. DOB/calculation sex placement, necessity and requiredness remain privacy/age decisions, not mandatory account activation inputs; optional Health Concerns is never an activation requirement. Nullable/incomplete representation must be decided before DDL. Mobile and Avatar remain optional. No email, password, OTP or session token is duplicated in profiles. Mobile is optional contact data, not a verified phone factor. Name initials need no image resource.
 
 Keep `avatar_url` as a private object locator contract, not a permanent public URL or persisted expiring signed URL; finalize naming before schema approval. Downloads use authorized private access or bounded signed access. Validate ownership, MIME/content, size and metadata; use upload-new → verify → update reference → cleanup-old with retry and orphan handling. Client deletion must not remove another account's object. No Google photo import without separate consent/design approval. [Storage access policies](https://supabase.com/docs/guides/storage/security/access-control) are operation-specific; a private bucket alone is not a complete upload/replacement/deletion policy.
 
@@ -296,7 +300,7 @@ Lifecycle state is not client-settable. Local durable readiness cannot be indepe
 
 ## 07 / Local ownership and lifecycles
 
-The accepted direction makes the device authoritative for the following future domains; the existing conceptual session ER model is not a complete migration. Of these, only appearance preferences currently persist. Product owns feature intent, this document owns data/identity/recovery boundaries, architecture owns dependency/ADR decisions, and the preview guide owns validation procedures.
+The accepted direction makes the device authoritative for the following future domains; the existing conceptual session ER model is not a complete migration. Of these production domains, only appearance preferences currently persist. The isolated sample draft above is never adopted into a production domain. Product owns feature intent, this document owns data/identity/recovery boundaries, architecture owns dependency/ADR decisions, and the preview guide owns validation procedures.
 
 | Local domain | Records and contract |
 | :--- | :--- |

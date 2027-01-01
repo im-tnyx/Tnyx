@@ -83,7 +83,7 @@ flowchart TB
 | **[Data ownership](docs/architecture/data-ownership-and-backup.md)**<br>Privacy & recovery | Profile isolation, local model, encryption and restore failure handling |
 | **[Visual Design Contract](docs/design/DESIGN.md)** | Approved monochrome direction, development geometry and visual acceptance |
 | **[Documentation Design](docs/design/DOCUMENTATION_DESIGN.md)** | Writing, navigation, diagram and accessibility standards for repository documents |
-| **[Technical Theme Contract](apps/mobile/src/theme/README.md)** | Existing APIs, token ownership, preferences and fallbacks |
+| **[Technical Theme Contract](apps/mobile/src/core/theme/README.md)** | Existing APIs, token ownership, preferences and fallbacks |
 | **[ADR-011](docs/architecture/mobile-foundation.md#application-design-system)** | Accepted Core Theme direction versus deferred future capabilities |
 | **[Mobile preview](docs/development/mobile-preview.md)**<br>Develop & validate | Codespaces → Expo Go startup, validation and pending device acceptance |
 | **[Current task](.ai/current.md)**<br>Authority & continuity | Authorized work, baseline, evidence and next bounded action |
@@ -188,7 +188,7 @@ The target information architecture is an evolution plan, not a file checklist. 
 
 ## 09 / Core appearance foundation
 
-Stage 3 implemented and published: monochrome Light/Dark/System, neutral or optional accent, System/Inter/Nunito fonts, Solid and capability-gated Glass, device-local preferences and a development-only settings preview. Native/device/visual acceptance remains pending; publication is recorded in the Stage3 receipt. The earlier F01/F02 audit findings have [published source corrections](apps/mobile/src/theme/README.md#confirmed-unresolved-audit-findings); native font/persistence acceptance remains pending. Welcome is a published development preview with honest unimplemented-flow feedback, not production onboarding. [Visual contract](docs/design/DESIGN.md) · [Technical Theme contract](apps/mobile/src/theme/README.md). No workout/account feature is added.
+Stage 3 implemented and published: monochrome Light/Dark/System, neutral or optional accent, System/Inter/Nunito fonts, Solid and capability-gated Glass, device-local preferences and a development-only settings preview. Native/device/visual acceptance remains pending; publication is recorded in the Stage3 receipt. The earlier F01/F02 audit findings have [published source corrections](apps/mobile/src/core/theme/README.md#confirmed-unresolved-audit-findings); native font/persistence acceptance remains pending. Welcome is a published development preview with honest unimplemented-flow feedback, not production onboarding. [Visual contract](docs/design/DESIGN.md) · [Technical Theme contract](apps/mobile/src/core/theme/README.md). No workout/account feature is added.
 
 
 <a id="documentation-authority"></a>

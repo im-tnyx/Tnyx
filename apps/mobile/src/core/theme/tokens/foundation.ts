@@ -1,0 +1,26 @@
+export const foundation = {
+  space: { small: 8, inset: 12, medium: 16, large: 24, section: 32 },
+  radius: {
+    control: 10,
+    field: 12,
+    choice: 14,
+    card: 16,
+    sheet: 28,
+    pill: 999,
+  },
+  stroke: { control: 2, progress: 4 },
+  iconSize: { small: 20, choice: 22, medium: 24 },
+  type: {
+    wordmark: { fontSize: 48, lineHeight: 58 },
+    brand: { fontSize: 26, lineHeight: 32 },
+    header: { fontSize: 24, lineHeight: 32 },
+    sheetTitle: { fontSize: 28, lineHeight: 34 },
+    body: { fontSize: 16, lineHeight: 25 },
+    title: { fontSize: 36, lineHeight: 44 },
+    label: { fontSize: 15, lineHeight: 23 },
+    caption: { fontSize: 13, lineHeight: 21 },
+  },
+  motion: { stepExit: 90, stepEnter: 220, selection: 200, progress: 1200 },
+  controlMin: 48,
+  contentMax: 640,
+} as const;

@@ -151,48 +151,57 @@ Record accepted decisions in their owning document and task receipt; a checkpoin
 
 ## 06 / Production onboarding
 
-**Accepted direction, proposed detailed UX; not implemented.** Welcome exposes Signup, Sign In and `Skip for now`. Authentication enrollment, private account-profile completion, local fitness setup and personalized-plan readiness are distinct states. Optional or incomplete workout setup must not prevent ordinary local recording. New screens below are logical steps, not a requirement for 26 Expo Router routes.
+**Accepted direction with a partial local UI preview. Production authentication is pending.** Welcome exposes Signup, Sign In and `Skip for now`. Authentication enrollment, private account-profile completion, local fitness setup and personalized-plan readiness are distinct states. Optional or incomplete workout setup must not prevent ordinary local recording. New screens below are logical steps, not a requirement for separate Expo Router routes.
 
 ### Registered first-time path
 
 | Step | Screen | Requirement / gate |
 | --- | --- | --- |
 | 01 | Splash | System transition; no data collection |
-| 02 | Welcome | Choose Signup, Sign In or Guest |
+| 02 | Welcome | Get Started opens Signup. Log In opens the separate sign-in preview. Skip for now is the Guest entry point. |
 | 03 | Email Address | Required for this proposed registered enrollment method only |
 | 04 | Six-digit Email OTP | Required only if ADR-009 purpose/enrollment feasibility is approved |
 | 05 | Create Password | Same security gate; no generic OTP-to-password-reset shortcut |
-| 06 | Account Setup | Proposed profile setup; Mobile optional. Username is not collected as a Signup prerequisite and belongs to a future separately approved Settings capability |
-| 07 | Full Name | Proposed profile-completion field; not a Guest requirement |
-| 08 | Date of Birth | Privacy/age/cloud-necessity gate; no mandatory collection until approved |
-| 09 | Sex | Calculation purpose/options/cloud-necessity gate; never inferred |
-| 10 | Units | Visible Metric/Imperial default, editable; explicit consent to local preferences |
-| 11 | Height | Skippable fitness setup; not account activation or manual-recording gate |
-| 12 | Current Weight | Skippable fitness setup; no cloud upload |
-| 13 | Activity Level | Skippable fitness setup; values/usage require feature validation |
-| 14 | Goal | Lose/Maintain/Gain or unset; editable later |
-| 15 | Gym Access | Required only to complete personalized-plan setup |
-| 16 | Equipment | Conditional on Home/Both; explicit bodyweight/no-equipment choice must be representable |
-| 17 | Experience Level | Beginner/Intermediate/Advanced or unset outside a plan’s approved prerequisites |
-| 18 | Focus Areas | At least one for a personalized plan |
-| 19 | Training Days | 1–7 for plan scheduling |
-| 20 | Workout Duration | User-selected availability; supported values remain a product decision |
-| 21 | Workout Split | Optional; default Recommend for me |
-| 22 | Health Concerns | Optional and skippable; collection disabled until separate privacy/security approval |
-| 23 | Special Event | Optional and skippable; minimize free text, no health inference |
-| 24 | Review Setup | Editable summary; missing optional answers are not errors |
-| 25 | Final Setup | Persist only approved, chosen local inputs; truthful operation results |
-| 26 | Home | Local workout entry; no mandatory health answers or plan-generation prerequisite |
+| 06 | Choose your username | After Create Password the registered preview starts the in-sheet setup progress and the live profile above it. Username is required. No Skip. |
+| 07 | Full Name | The preview shows the name, initials and username. A nonblank sample name opens Date of Birth in the same sheet. No Skip. Production profile use still awaits ADR-007 approval. Guest access is unchanged. |
+| 08 | Date of Birth | The registered preview requires a wheel selection before Sex and has no Skip. Production collection, age eligibility and cloud use still require privacy and product approval. |
+| 09 | Sex | Choose one sample card (Male, Female or Other) to open Mobile Number in the registered preview. No default or Skip. Production options, calculation purpose and cloud use remain undecided. Never infer a selection. |
+| 10 | Mobile Number | Optional contact preview. Leave blank or enter ten sample digits after the fixed India +91 prefix. Continue opens Units. No SMS, verification or storage. |
+| 11 | Units | Choose Metric (default), Imperial or Custom in one horizontal row. Weight (kg or lb), Height (cm or ft/in) and Distance (km or miles) are always editable. Mixed choices select Custom. No Skip in the registered preview. Continue opens Height. Saving local preferences requires explicit consent. |
+| 12 | Height | The registered preview starts with the selected height unit and has no Skip. Adjust centimeters and tenths or feet and inches. The third wheel switches units here and updates the Height row in Units. Continue opens Current Weight. Production fitness setup remains optional for account activation and manual recording. |
+| 13 | Current Weight | The registered preview starts in the selected weight unit and has no Skip. Choose whole units and tenths. Switch kg or lb on the third wheel to update the Weight row in Units. Continue opens Activity Level. Production fitness setup remains optional. No cloud upload. |
+| 14 | Activity Level | In the registered preview, select one card with no default or Skip. Step ranges are examples only. Continue opens Goal. Production setup remains optional and the values and their use require validation. |
+| 15 | Goal | The registered preview requires one choice from Lose Weight, Maintain and Gain Weight. No default or Skip. Continue checks the visible answers and opens the completion ring. Guest setup still permits an unset goal. The goal remains editable later. |
+| 16 | Gym Access | Required only to complete personalized-plan setup |
+| 17 | Equipment | Conditional on Home/Both; explicit bodyweight/no-equipment choice must be representable |
+| 18 | Experience Level | Beginner/Intermediate/Advanced or unset outside a plan’s approved prerequisites |
+| 19 | Focus Areas | At least one for a personalized plan |
+| 20 | Training Days | 1–7 for plan scheduling |
+| 21 | Workout Duration | User-selected availability; supported values remain a product decision |
+| 22 | Workout Split | Optional; default Recommend for me |
+| 23 | Health Concerns | Optional and skippable; collection disabled until separate privacy/security approval |
+| 24 | Special Event | Optional and skippable; minimize free text, no health inference |
+| 25 | Review Setup | Editable summary; missing optional answers are not errors |
+| 26 | Final Setup | Persist only approved, chosen local inputs; truthful operation results |
+| 27 | Home | Local workout entry; no mandatory health answers or plan-generation prerequisite |
 
-**Screen count:** maximum displayed path 26 includes Equipment and all other listed steps; without Equipment it is 25. Optional answers can be skipped even if their screen is shown. Deferred/unapproved inputs or `Skip workout setup` can bypass whole steps, yielding a shorter path. These counts are UX positions, not route counts. The earlier proposed Username completion prerequisite is superseded by [Owner-selected Option C](../architecture/mobile-foundation.md#identity-policy-deferral): no Signup, Login, Account Ready or Guest requirement. Other proposed profile prerequisites, including Full Name, remain distinct from Auth identity/core local access and await ADR-007 approval. DOB/sex are not made mandatory by their place in this path.
+**Development scenarios.** Open Appearance → Onboarding preview to test the setup with sample data. New includes all ten setup steps. Partial can supply a username, a verified mobile scenario or both, leaving nine or eight steps. Ready supplies the entire account profile and leaves five steps beginning at Units. These settings cannot verify a number, sign in, create an account or grant access to production Home.
 
-Detailed workout setup can be postponed after enrollment and resumed from Profile/Settings or Create Workout Plan. Registered returning users Sign In separately; opening an existing bound owner requires the reviewed local-unlock policy. Sign-in failure/cancellation preserves the prior owner and local data. Forgot Password retains recovery-specific verification and session policy from [ADR-009 feasibility](../architecture/mobile-foundation.md#authentication-security-feasibility); it does not repeat workout setup.
+The default Welcome path and temporary runs keep setup answers in memory. Switching Local draft to Device in the launcher opts a registered sample run into [sample-only local storage](../architecture/data-ownership-and-backup.md). Resume returns to the furthest screen reached unless an earlier answer needs correction. The completion screen keeps the last active question as the resume point. If its ID leaves the list, Resume returns to the first visible question and retains the draft. Go to Home waits for removal of this run's device draft. A failed removal stays on the current screen with Retry.
+
+**Registered preview ending.** After the final question (currently Goal), the ring shows the share of visible questions that passed local validation. A checkmark replaces the percentage when the ring fills. “Congratulations!” and a brief confetti burst mark the end of setup. The fixed action stays available. Back reopens the final question. Go to Home opens a blank development screen. The result and blank Home are outside the question count. The preview makes no claim about account creation, a saved workout plan or sync.
+
+**Screen count.** The default registered preview currently shows ten setup steps from Username through Goal. Progress follows the visible setup path. The longer proposed path including Equipment and all other listed steps has 27 screens, or 26 without Equipment. Optional answers can be skipped even if their screen is shown. Deferred/unapproved inputs or `Skip workout setup` can bypass whole steps, yielding a shorter path. These counts are UX positions, not route counts. Account Setup groups the steps after password entry. It has no landing screen. The Username step uses the [Option C grammar](../architecture/mobile-foundation.md#identity-policy-deferral). Requiring a valid entry in this preview changes no production authentication, Account Ready or Guest access rules. Other proposed profile prerequisites, including Full Name, remain distinct from Auth identity/core local access and await ADR-007 approval. DOB/sex are not made mandatory by their place in this path.
+
+Detailed workout setup can be postponed after enrollment and resumed from Profile/Settings or Create Workout Plan. In the local Log In preview, Continue keeps Email editable and reveals Password below it in the same sheet. Only recovery asks returning users for a code in this preview. Registered returning users sign in separately and opening an existing bound owner requires the reviewed local-unlock policy. Sign-in failure/cancellation preserves the prior owner and local data. Forgot Password retains recovery-specific verification and session policy from [ADR-009 feasibility](../architecture/mobile-foundation.md#authentication-security-feasibility); it does not repeat workout setup.
 
 <a id="guest-onboarding"></a>
 
 ### Guest path and later account entry
 
-**Welcome → Skip for now → Units → Goal → Experience Level → Workout Home.** Units has a visible editable default. Goal and Experience Level can remain unset. `Skip Setup` during guest setup goes directly to Workout Home using the displayed units default; no fake Auth session or anonymous Supabase account is created. Persist a non-secret first-run completion marker with the guest owner/preferences before bypassing Welcome on later starts; failed persistence must be visible and retryable. First-run completion is not a completed workout or plan.
+**Guest preview.** Welcome → Skip for now → Units → Goal → blank Home. The two questions reuse the registered controls. Units starts with editable Metric defaults. Goal can stay unset. Skip Setup on either question opens Home immediately. The Guest preview has no account form, profile, celebration, device draft or service calls. Experience Level belongs to later workout setup.
+
+**Production boundary.** Guest setup must use the displayed units when skipped and never create a fake Auth session or anonymous Supabase account. Persist a non-secret first-run completion marker with the guest owner/preferences before bypassing Welcome on later starts. Failed persistence must be visible and retryable. First-run completion does not mark a workout or plan complete. These production behaviors remain pending.
 
 Signup and Sign In remain discoverable in Profile/Settings. Manual local recording needs neither an account nor personalized-plan completion. The first Create Workout Plan action offers detailed workout setup using the shared preference domain below; missing optional answers never block exercise execution. No plan generation or Guest workout is operational in current source. Guest-to-account transition follows the [consented ownership contract](../architecture/data-ownership-and-backup.md#guest-to-registered-migration), including a separate decision for existing registered accounts.
 
@@ -232,7 +241,7 @@ The following original sequence, diagram and completion wording are preserved ve
 | 04–05 · Six-digit Email OTP → Create Password | Verified signup purpose before password enrollment; provider feasibility remains a security gate |
 | 06 · Account Setup | Username required; Mobile optional on this screen |
 | 07–09 · Full Name → Date of Birth → Sex | Each required; age eligibility, sex options and inclusive calculation behavior require product/privacy review |
-| 10–12 · Units → Height → Current Weight | Metric / Imperial; validate and normalize values without losing display preference |
+| 10–12 · Units → Height → Current Weight | Respect independent unit choices. Validate and normalize values without losing each display preference. |
 | 13–14 · Activity Level → Goal | Both required; Goal offers Lose / Maintain / Gain; no nutrition or coaching functionality implied |
 | 15–16 · Final Setup → Home | Verified durable completion before success state |
 
