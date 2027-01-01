@@ -28,6 +28,7 @@ jobs:
       expo_owner: ${{ steps.identity.outputs.owner }}
       expo_slug: ${{ steps.identity.outputs.slug }}
       project_id: ${{ steps.identity.outputs.project_id }}
+      mode: ${{ steps.identity.outputs.mode }}
       card_slug: ${{ steps.identity.outputs.card_slug }}
       card_project: ${{ steps.identity.outputs.card_project }}
     env:
@@ -35,6 +36,7 @@ jobs:
       EXPO_SLUG: ${{ vars.EXPO_SLUG }}
       EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
       EXPO_CARD_SLUG: ${{ vars.EXPO_CARD_SLUG }}
+      EXPO_MAIN_CARD_MODE: ${{ vars.EXPO_MAIN_CARD_MODE }}
       EAS_CARD_PROJECT_ID: ${{ vars.EAS_CARD_PROJECT_ID }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -128,6 +130,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:
@@ -183,6 +186,7 @@ jobs:
         env:
           APPROVED_HEAD: ${{ vars.EAS_PREVIEW_APPROVED_SHA }}
           EXPO_CARD_SLUG: ${{ needs.admit.outputs.card_slug }}
+          EXPO_MAIN_CARD_MODE: ${{ needs.admit.outputs.mode }}
           EAS_CARD_PROJECT_ID: ${{ needs.admit.outputs.card_project }}
           GH_TOKEN: ${{ github.token }}
           EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}

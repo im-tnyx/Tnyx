@@ -15,16 +15,163 @@ import { isAbsolute, join, resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { cleanEnvironment, mobile, repository, root } from './common.mjs';
 import {
-  requireHostedProject,
+  admittedDelivery,
+  requireUpdateEnvironment,
   requirePreviewConfig,
-  requireRuntimeProject,
+  requireDeliveryContext,
 } from './expo-identity.mjs';
-import { requireCardChannelIsolation } from './publication-coordination.mjs';
+import {
+  readEasJson,
+  readEasPages,
+  requireNewUpdateGroup,
+  requireModeBranchInventory,
+  requirePreviewChannels,
+  requireStableBranches,
+} from './publication-coordination.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
-const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
+const uuid =
+  /^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i;
 const cardBranch =
   /^expo-go-preview(?:-[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12})?$/;
+
+// P02 inventory primitive. Callers must establish project identity and branch
+// provenance independently before using a returned branch for publication.
+export function inspectMainBranchInventory(branches, mode) {
+  if (!['shared', 'dedicated'].includes(mode) || !Array.isArray(branches)) {
+    throw Error('Invalid Main branch inventory or delivery mode.');
+  }
+  requireModeBranchInventory(branches, mode);
+  const names = new Set();
+  const ids = new Set();
+  for (const item of branches) {
+    if (
+      !item ||
+      typeof item.name !== 'string' ||
+      !item.name ||
+      !uuid.test(item.id ?? '') ||
+      !Array.isArray(item.updates) ||
+      names.has(item.name) ||
+      ids.has(item.id.toLowerCase())
+    ) {
+      throw Error('Malformed or ambiguous Main branch inventory.');
+    }
+    names.add(item.name);
+    ids.add(item.id.toLowerCase());
+  }
+  const candidates = branches.filter((item) => cardBranch.test(item.name));
+  if (candidates.length > 1) throw Error('Multiple Main branches.');
+  if (mode === 'dedicated' && branches.length !== candidates.length) {
+    throw Error('Dedicated card project contains unrelated branches.');
+  }
+  return candidates[0] ?? null;
+}
+
+// Compare the service's latest per-platform rows with the requested group.
+// A group lookup alone does not establish which update the branch now serves.
+export function latestBranchUpdates(entry, platforms, runtimeVersion) {
+  if (!entry || !Array.isArray(entry.updates) || !entry.updates.length)
+    throw Error('Missing branch update provenance.');
+  const rows = platforms.map((platform) =>
+    entry.updates.find((u) => String(u?.platform).toLowerCase() === platform),
+  );
+  if (
+    rows.some(
+      (u) =>
+        !u ||
+        !uuid.test(u.id ?? '') ||
+        !uuid.test(u.group ?? '') ||
+        u.runtime?.version !== runtimeVersion ||
+        !sha.test(u.gitCommitHash ?? '') ||
+        u.isGitWorkingTreeDirty !== false ||
+        u.isRollBackToEmbedded === true ||
+        (u.environment != null && u.environment !== 'preview') ||
+        u.rolloutControlUpdate != null ||
+        (u.rolloutPercentage != null && u.rolloutPercentage !== 100) ||
+        u.branch?.id !== entry.id ||
+        u.branch?.name !== entry.name ||
+        typeof u.actor?.id !== 'string' ||
+        !u.actor.id.trim() ||
+        u.actor.id !== rows[0].actor.id ||
+        u.group !== rows[0].group ||
+        u.gitCommitHash !== rows[0].gitCommitHash,
+    ) ||
+    new Set(rows.map((u) => u.id.toLowerCase())).size !== rows.length
+  )
+    throw Error('Branch update provenance is incomplete or conflicting.');
+  // Older groups are expected. The selected group and each of its immutable
+  // IDs must, however, appear only in the reconciled platform rows.
+  const selectedIds = new Set(rows.map((u) => u.id.toLowerCase()));
+  const group = rows[0].group.toLowerCase();
+  const related = entry.updates.filter(
+    (u) =>
+      selectedIds.has(String(u?.id).toLowerCase()) ||
+      String(u?.group).toLowerCase() === group,
+  );
+  if (related.length !== rows.length)
+    throw Error('Ambiguous recent branch update records.');
+  return rows;
+}
+
+export function inspectMainProvenance(
+  entry,
+  { head, runtimeVersion, requireHead, execute, read },
+) {
+  const rows = latestBranchUpdates(entry, ['android', 'ios'], runtimeVersion);
+  if (requireHead && rows[0].gitCommitHash !== head)
+    throw Error('Main update source differs.');
+  // Only accept prior commits whose ancestry the trusted checkout can prove.
+  if (rows[0].gitCommitHash !== head)
+    execute(
+      'git',
+      ['merge-base', '--is-ancestor', rows[0].gitCommitHash, head],
+      {
+        cwd: root,
+        env: cleanEnvironment({ GIT_TERMINAL_PROMPT: '0' }),
+        timeout: 30000,
+        stdio: ['ignore', 'pipe', 'pipe'],
+      },
+    );
+  const message = `TNYX main ${rows[0].gitCommitHash} Expo Go`;
+  const view = read(['update:view', rows[0].group, '--json']);
+  if (
+    !Array.isArray(view) ||
+    view.length !== 2 ||
+    rows.some((u) => u.message !== undefined && u.message !== message) ||
+    view.some((u) => u?.message !== undefined && u.message !== message) ||
+    rows.some(
+      (u) =>
+        !view.some(
+          (v) =>
+            v.id === u.id &&
+            v.isRollBackToEmbedded !== true &&
+            v.group === u.group &&
+            v.branch === entry.name &&
+            v.gitCommitHash === u.gitCommitHash &&
+            v.runtimeVersion === u.runtime.version &&
+            String(v.platform).toLowerCase() ===
+              String(u.platform).toLowerCase(),
+        ),
+    )
+  )
+    throw Error('Main update group readback differs.');
+  return rows;
+}
+
+export function mainPreviewQrLinks(projectId, branchId, groupId) {
+  if (
+    ![projectId, branchId, groupId].every((value) => uuid.test(value ?? ''))
+  ) {
+    throw Error('Invalid verified preview identifier.');
+  }
+  const branch = new URL('https://qr.expo.dev/eas-update');
+  branch.searchParams.set('projectId', projectId);
+  branch.searchParams.set('branchId', branchId);
+  const group = new URL('https://qr.expo.dev/eas-update');
+  group.searchParams.set('projectId', projectId);
+  group.searchParams.set('groupId', groupId);
+  return { branch: branch.href, group: group.href };
+}
 
 export function verifyMainSource(
   expectedHead,
@@ -271,6 +418,7 @@ export function recordPreparedCard(
   sdkVersion,
   project,
   execute = execFileSync,
+  delivery,
 ) {
   const actual = String(
     execute('git', ['rev-parse', 'HEAD'], {
@@ -306,14 +454,23 @@ export function recordPreparedCard(
       projectId: project.EAS_PROJECT_ID,
       owner: project.EXPO_OWNER,
       slug: project.EXPO_SLUG,
+      ...(delivery && { mode: delivery.mode, primary: delivery.primary }),
       files,
     }) + '\n',
   );
 }
 
-export function requirePreparedCard(dir, head, sdkVersion, project) {
+export function requirePreparedCard(dir, head, sdkVersion, project, delivery) {
   verifyOtaBundle(dir, 'all');
   const source = JSON.parse(readFileSync(join(dir, 'source.json'), 'utf8'));
+  if (delivery) {
+    assert.equal(source.mode, delivery.mode, 'Prepared delivery mode differs.');
+    assert.deepEqual(
+      source.primary,
+      delivery.primary,
+      'Prepared primary project differs.',
+    );
+  }
   if (
     source.head !== head ||
     source.sdkVersion !== sdkVersion ||
@@ -334,7 +491,9 @@ export function requirePreparedCard(dir, head, sdkVersion, project) {
 }
 
 export function prepareMainCard(outputDir, { execute = execFileSync } = {}) {
-  const project = requireRuntimeProject();
+  const delivery = admittedDelivery(process.env);
+  const project = delivery.card;
+  if (!project) throw Error('Main preparation is disabled.');
   const { cli, config, env } = readExpoPublicConfig(project, execute);
   const head = String(
     execute('git', ['rev-parse', 'HEAD'], {
@@ -359,7 +518,14 @@ export function prepareMainCard(outputDir, { execute = execFileSync } = {}) {
     ],
     { cwd: mobile, env, stdio: 'inherit', timeout: 900_000 },
   );
-  recordPreparedCard(outputDir, head, config.sdkVersion, project, execute);
+  recordPreparedCard(
+    outputDir,
+    head,
+    config.sdkVersion,
+    project,
+    execute,
+    delivery,
+  );
   return { head, sdkVersion: config.sdkVersion };
 }
 
@@ -370,146 +536,206 @@ export async function publishMainCard(
     execute = execFileSync,
     spawn = spawnSync,
     cliExists = existsSync,
-    freshBranch,
     verifySource = verifyMainSource,
     readConfig = readExpoPublicConfig,
-    verifyProject = requireHostedProject,
+    verifyProject = requireUpdateEnvironment,
     token = process.env.EXPO_TOKEN,
+    delivery,
   } = {},
 ) {
-  const project = requireRuntimeProject();
+  const { mode, card } = requireDeliveryContext(delivery);
+  if (mode === 'disabled') return { mode, skipped: true };
   const head = verifySource(expectedHead, execute, process.env);
-  const { config } = readConfig(project, execute);
-  requirePreparedCard(inputDir, head, config.sdkVersion, project);
+  const { config } = readConfig(card, execute);
+  requirePreparedCard(inputDir, head, config.sdkVersion, card, delivery);
   if (!token) throw Error('Expo token unavailable in trusted publisher.');
-  await verifyProject(project, token);
+  await verifyProject(card, token);
   const eas = join(root, '.github/preview-eas-cli/node_modules/.bin/eas');
-  if (!cliExists(eas)) {
-    throw Error(
-      'Install the pinned EAS CLI first: npm ci --prefix .github/preview-eas-cli',
-    );
-  }
-  const easEnv = cleanEnvironment({
-    ...project,
+  if (!cliExists(eas)) throw Error('Pinned EAS CLI unavailable.');
+  const env = cleanEnvironment({
+    ...card,
     TNYX_APP_VARIANT: 'preview',
     EXPO_TOKEN: token,
   });
-  const list = () => {
-    try {
-      return JSON.parse(
-        execute(
-          eas,
-          ['branch:list', '--limit', '2', '--json', '--non-interactive'],
-          {
-            cwd: mobile,
-            env: easEnv,
-            encoding: 'utf8',
-            timeout: 60_000,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          },
-        ),
+  const read = (args) => readEasJson(eas, args, env, mobile, execute);
+  const pages = (command, size, extract) =>
+    readEasPages(eas, command, size, extract, env, mobile, execute);
+  const list = () => pages('branch:list', 50, (v) => v);
+  const channels = () => pages('channel:list', 25, (v) => v?.currentPage);
+  const before = list();
+  const existing = inspectMainBranchInventory(before, delivery.mode);
+  const branch = existing?.name ?? 'expo-go-preview';
+  const ready = requirePreviewChannels(before, channels());
+  const confirmChannels = (inventory) => {
+    if (requirePreviewChannels(inventory, channels()) !== ready)
+      throw Error('Ready mapping changed during Main publication.');
+  };
+  const inspect = (entry, requireHead) =>
+    inspectMainProvenance(entry, {
+      head,
+      runtimeVersion: `exposdk:${config.sdkVersion}`,
+      requireHead,
+      execute,
+      read,
+    });
+  let rows = existing ? inspect(existing, false) : null;
+  verifySource(head, execute, process.env);
+  const unchanged = Boolean(rows && rows[0].gitCommitHash === head);
+  if (!unchanged) {
+    const result = spawn(
+      eas,
+      [
+        'update',
+        '--branch',
+        branch,
+        '--platform',
+        'all',
+        '--skip-bundler',
+        '--input-dir',
+        inputDir,
+        '--environment',
+        'preview',
+        '--json',
+        '--non-interactive',
+        '--message',
+        `TNYX main ${head} Expo Go`,
+      ],
+      { cwd: mobile, env, encoding: 'utf8', timeout: 300000 },
+    );
+    if (result.error || result.status !== 0)
+      throw Error(
+        `Publication outcome unknown. Inspect ${branch} before retrying.`,
       );
+    try {
+      const published = JSON.parse(result.stdout);
+      const inventory = list();
+      const after = inspectMainBranchInventory(inventory, delivery.mode);
+      requireStableBranches(before, inventory, branch);
+      if (
+        !after ||
+        after.name !== branch ||
+        (existing && after.id !== existing.id)
+      )
+        throw Error('Main branch identity changed.');
+      confirmChannels(inventory);
+      rows = inspect(after, true);
+      requireNewUpdateGroup(before, rows);
+      if (
+        !Array.isArray(published) ||
+        published.length !== 2 ||
+        rows.some(
+          (u) =>
+            !published.some(
+              (v) =>
+                v?.id === u.id &&
+                (v.message === undefined ||
+                  v.message === `TNYX main ${head} Expo Go`) &&
+                v.isRollBackToEmbedded !== true &&
+                v.group === u.group &&
+                v.branch === branch &&
+                v.gitCommitHash === head &&
+                v.runtimeVersion === u.runtime.version &&
+                String(v.platform).toLowerCase() ===
+                  String(u.platform).toLowerCase(),
+            ),
+        )
+      )
+        throw Error('Publication result differs from readback.');
+      await verifyProject(card, token);
+      verifySource(head, execute, process.env);
+      return {
+        mode: delivery.mode,
+        project: card,
+        head,
+        branch,
+        branchId: after.id,
+        updates: rows,
+        unchanged,
+        links: mainPreviewQrLinks(card.EAS_PROJECT_ID, after.id, rows[0].group),
+      };
     } catch {
       throw Error(
-        'Unable to read Expo Go branch order. No further publication attempted.',
+        `Publication outcome not verified. Inspect ${branch} before retrying.`,
       );
     }
-  };
-  const listChannels = () => {
-    const channels = [];
-    for (let offset = 0; offset < 10_000; offset += 25) {
-      const raw = JSON.parse(
-        execute(
-          eas,
-          [
-            'channel:list',
-            '--limit',
-            '25',
-            '--offset',
-            String(offset),
-            '--json',
-            '--non-interactive',
-          ],
-          {
-            cwd: mobile,
-            env: easEnv,
-            encoding: 'utf8',
-            timeout: 60_000,
-            stdio: ['ignore', 'pipe', 'pipe'],
-          },
-        ),
-      );
-      if (!Array.isArray(raw?.currentPage))
-        throw Error('Invalid Expo channel inventory.');
-      channels.push(...raw.currentPage);
-      if (raw.currentPage.length < 25) return channels;
-    }
-    throw Error('Expo channel inventory exceeds bounded inspection.');
-  };
-  const before = list();
-  const branch = selectCardBranch(before, 'all', freshBranch);
-  const existing = before.find((item) => item.name === branch);
-  if (existing && typeof existing.id !== 'string')
-    throw Error('Main-card branch identity is missing.');
-  requireCardChannelIsolation(listChannels(), branch, existing?.id);
-  let currentUpdates;
-  try {
-    currentUpdates = verifyCardLaunch(
-      before,
-      branch,
-      'all',
-      config.sdkVersion,
-      head,
-    );
-  } catch {
-    /* Missing or older update requires publication. */
   }
+  const inventory = list();
+  const current = inspectMainBranchInventory(inventory, delivery.mode);
+  requireStableBranches(before, inventory, branch);
+  confirmChannels(inventory);
+  const confirmed = inspect(current, true);
+  if (
+    confirmed.some((u, i) => u.id !== rows[i].id || u.group !== rows[i].group)
+  )
+    throw Error('Main update changed during verification.');
+  await verifyProject(card, token);
   verifySource(head, execute, process.env);
-  if (currentUpdates) {
-    return { head, branch, updates: currentUpdates, unchanged: true };
-  }
-  const result = spawn(
-    eas,
-    [
-      'update',
-      '--branch',
-      branch,
-      '--platform',
-      'all',
-      '--skip-bundler',
-      '--input-dir',
-      inputDir,
-      '--environment',
-      'preview',
-      '--non-interactive',
-      '--message',
-      `TNYX main ${head} Expo Go`,
-    ],
-    { cwd: mobile, env: easEnv, stdio: 'inherit', timeout: 300_000 },
-  );
-  if (result.error || result.status !== 0) {
-    throw Error(
-      `Publication failed or was partial. Inspect ${branch} before retrying.`,
-    );
-  }
-  let updates;
-  try {
-    const after = list();
-    updates = verifyCardLaunch(after, branch, 'all', config.sdkVersion, head);
-    if (typeof after[0]?.id !== 'string')
-      throw Error('Main-card branch identity is missing.');
-    requireCardChannelIsolation(listChannels(), branch, after[0].id);
-    await verifyProject(project, token);
-  } catch {
-    throw Error(
-      `Main-card publication outcome is not fully verified. Inspect ${branch} before any retry.`,
-    );
-  }
-  verifySource(head, execute, process.env);
-  return { head, branch, updates, unchanged: false };
+  return {
+    mode: delivery.mode,
+    project: card,
+    head,
+    branch,
+    branchId: existing.id,
+    updates: rows,
+    unchanged,
+    links: mainPreviewQrLinks(card.EAS_PROJECT_ID, existing.id, rows[0].group),
+  };
 }
 
-export function formatMainCardSummary({ head, branch, updates, unchanged }) {
+export function formatMainCardSummary({
+  head,
+  branch,
+  updates,
+  unchanged,
+  mode,
+  project,
+  branchId,
+  links,
+}) {
+  if (mode !== undefined) {
+    if (
+      !['shared', 'dedicated'].includes(mode) ||
+      !sha.test(head) ||
+      !cardBranch.test(branch) ||
+      !uuid.test(branchId ?? '') ||
+      !project ||
+      !uuid.test(project.EAS_PROJECT_ID ?? '') ||
+      !Array.isArray(updates) ||
+      updates.length !== 2 ||
+      new Set(updates.map((u) => String(u.platform).toLowerCase())).size !==
+        2 ||
+      !['android', 'ios'].every((p) =>
+        updates.some((u) => String(u.platform).toLowerCase() === p),
+      ) ||
+      updates.some(
+        (u) =>
+          !uuid.test(u.id ?? '') ||
+          !uuid.test(u.group ?? '') ||
+          u.group !== updates[0].group ||
+          !/^exposdk:\d+\.\d+\.\d+$/.test(u.runtime?.version ?? ''),
+      ) ||
+      links?.branch !==
+        mainPreviewQrLinks(project.EAS_PROJECT_ID, branchId, updates[0].group)
+          .branch ||
+      links?.group !==
+        mainPreviewQrLinks(project.EAS_PROJECT_ID, branchId, updates[0].group)
+          .group
+    )
+      throw Error('Invalid verified Main preview receipt.');
+    return [
+      '### Verified Main Preview',
+      `Mode: ${mode}; project: @${project.EXPO_OWNER}/${project.EXPO_SLUG} (${project.EAS_PROJECT_ID}).`,
+      `Commit: ${head}; branch: ${branch} (${branchId}); ${unchanged ? 'already current' : 'newly published'}.`,
+      ...updates.map(
+        (u) =>
+          `- ${u.platform}: ${u.id}, runtime ${u.runtime.version}, group ${u.group}`,
+      ),
+      `[Latest branch QR](${links.branch}) · [Exact group QR](${links.group})`,
+      mode === 'shared'
+        ? 'Native Expo Go Projects Card branch selection is not verified.'
+        : 'Device acceptance remains unverified.',
+    ].join('\n');
+  }
   if (
     !sha.test(head) ||
     !cardBranch.test(branch) ||
@@ -544,6 +770,13 @@ export function formatMainCardSummary({ head, branch, updates, unchanged }) {
   ].join('\n');
 }
 
+export function publishMainCommand(dir, env, dependencies) {
+  return publishMainCard(dir, env.GITHUB_SHA, {
+    ...dependencies,
+    delivery: admittedDelivery(env),
+  });
+}
+
 const command = process.argv[2];
 const targetDir = process.argv[3];
 if (
@@ -556,6 +789,8 @@ if (
       prepareMainCard(targetDir);
     } else if (command === 'check-stale') {
       try {
+        if (!admittedDelivery(process.env).card)
+          throw Error('Main publication is disabled.');
         verifyMainSource(process.env.GITHUB_SHA);
         if (process.env.GITHUB_OUTPUT)
           appendFileSync(process.env.GITHUB_OUTPUT, 'publish=true\n');
@@ -571,8 +806,11 @@ if (
       }
     } else if (command === 'publish') {
       assert(targetDir, 'Missing input directory');
-      const summary = await publishMainCard(targetDir, process.env.GITHUB_SHA);
-      const markdown = formatMainCardSummary(summary);
+      const summary = await publishMainCommand(targetDir, process.env);
+
+      const markdown = summary.skipped
+        ? 'Automatic Main publication disabled.'
+        : formatMainCardSummary(summary);
       if (process.env.GITHUB_STEP_SUMMARY)
         appendFileSync(process.env.GITHUB_STEP_SUMMARY, markdown);
       else console.log(markdown);

@@ -194,6 +194,9 @@ jobs:
       expo_owner: ${{ steps.identity.outputs.owner }}
       expo_slug: ${{ steps.identity.outputs.slug }}
       project_id: ${{ steps.identity.outputs.project_id }}
+      mode: ${{ steps.identity.outputs.mode }}
+      card_slug: ${{ steps.identity.outputs.card_slug }}
+      card_project: ${{ steps.identity.outputs.card_project }}
     env:
       TNYX_APP_VARIANT: qa
     steps:
@@ -226,10 +229,11 @@ jobs:
           EXPO_SLUG: ${{ vars.EXPO_SLUG }}
           EAS_PROJECT_ID: ${{ vars.EAS_PROJECT_ID }}
           EXPO_CARD_SLUG: ${{ vars.EXPO_CARD_SLUG }}
+          EXPO_MAIN_CARD_MODE: ${{ vars.EXPO_MAIN_CARD_MODE }}
           EAS_CARD_PROJECT_ID: ${{ vars.EAS_CARD_PROJECT_ID }}
         run: node scripts/mobile/expo-identity.mjs emit-card
       - name: Validate Android and iOS QA bundles
-        if: steps.identity.outputs.project_id == ''
+        if: steps.identity.outputs.card_project == ''
         working-directory: apps/mobile
         env:
           EXPO_OFFLINE: '1'
@@ -237,15 +241,18 @@ jobs:
           EXPO_NO_TELEMETRY: '1'
         run: pnpm exec expo export --platform android --platform ios --max-workers 2 --output-dir "$RUNNER_TEMP/qa-bundles"
       - name: Prepare main Expo Go Projects card without publishing credentials
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && steps.identity.outputs.project_id != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && (steps.identity.outputs.mode == 'shared' || steps.identity.outputs.mode == 'dedicated') && steps.identity.outputs.card_project != '' && steps.identity.outputs.card_slug != ''
         env:
           TNYX_APP_VARIANT: preview
           EXPO_OWNER: ${{ steps.identity.outputs.owner }}
           EXPO_SLUG: ${{ steps.identity.outputs.slug }}
           EAS_PROJECT_ID: ${{ steps.identity.outputs.project_id }}
+          EXPO_MAIN_CARD_MODE: ${{ steps.identity.outputs.mode }}
+          EXPO_CARD_SLUG: ${{ steps.identity.outputs.card_slug }}
+          EAS_CARD_PROJECT_ID: ${{ steps.identity.outputs.card_project }}
         run: node scripts/mobile/main-card.mjs prepare "${{ runner.temp }}/main-card"
       - name: Upload prepared main Expo Go card artifact
-        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && steps.identity.outputs.project_id != ''
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && (steps.identity.outputs.mode == 'shared' || steps.identity.outputs.mode == 'dedicated') && steps.identity.outputs.card_project != '' && steps.identity.outputs.card_slug != ''
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
           name: tnyx-main-card-${{ github.sha }}
@@ -256,7 +263,7 @@ jobs:
   publish_main_card:
     name: Publish main Expo Go Projects card
     needs: check
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && needs.check.outputs.project_id != ''
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main' && github.repository == 'im-tnyx/Tnyx' && (needs.check.outputs.mode == 'shared' || needs.check.outputs.mode == 'dedicated') && needs.check.outputs.card_project != '' && needs.check.outputs.card_slug != ''
     runs-on: ubuntu-24.04
     timeout-minutes: 15
     environment: eas-preview-trusted
@@ -269,10 +276,14 @@ jobs:
       EXPO_OWNER: ${{ needs.check.outputs.expo_owner }}
       EXPO_SLUG: ${{ needs.check.outputs.expo_slug }}
       EAS_PROJECT_ID: ${{ needs.check.outputs.project_id }}
+      EXPO_MAIN_CARD_MODE: ${{ needs.check.outputs.mode }}
+      EXPO_CARD_SLUG: ${{ needs.check.outputs.card_slug }}
+      EAS_CARD_PROJECT_ID: ${{ needs.check.outputs.card_project }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ github.sha }}
+          fetch-depth: 0
           persist-credentials: false
       - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6
         with:

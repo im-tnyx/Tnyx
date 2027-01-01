@@ -40,6 +40,7 @@ import {
   recordPreparedCard,
   requirePreparedCard,
   publishMainCard,
+  publishMainCommand,
   selectCardBranch,
   verifyCardLaunch,
   verifyMainSource,
@@ -459,11 +460,43 @@ test('publication coordination denies card ordering and channel conflicts', () =
   );
 });
 
+test('Main publisher requires admitted mode even when the process has a primary identity', async () => {
+  const saved = { ...process.env };
+  try {
+    Object.assign(process.env, project, { EXPO_MAIN_CARD_MODE: 'disabled' });
+    let called = false;
+    await assert.rejects(
+      publishMainCard('/unused', 'a'.repeat(40), {
+        verifySource: () => {
+          called = true;
+          throw Error('source invoked');
+        },
+      }),
+      /delivery|admission/i,
+    );
+    assert.equal(called, false);
+  } finally {
+    for (const key of Object.keys(process.env))
+      if (!(key in saved)) delete process.env[key];
+    Object.assign(process.env, saved);
+  }
+});
+
 test('main-card publisher checks hosted identity, freshness and post-publication ordering', async () => {
   const previous = { ...process.env };
   const dir = mkdtempSync(join(tmpdir(), 'tnyx-card-publish-'));
   const head = 'c'.repeat(40);
-  const branch = 'expo-go-preview-11111111-2222-4333-8444-555555555555';
+  const branch = 'expo-go-preview';
+  const branchId = '77777777-2222-4333-8444-555555555555';
+  const delivery = {
+    mode: 'dedicated',
+    card: project,
+    primary: {
+      ...project,
+      EXPO_SLUG: 'primary',
+      EAS_PROJECT_ID: '88888888-2222-4333-8444-555555555555',
+    },
+  };
   const updates = ['android', 'ios'].map((platform, index) => ({
     platform,
     id: `11111111-2222-4333-8444-55555555555${index + 1}`,
@@ -471,6 +504,13 @@ test('main-card publisher checks hosted identity, freshness and post-publication
     runtime: { version: 'exposdk:58.0.0' },
     gitCommitHash: head,
     isGitWorkingTreeDirty: false,
+    actor: { id: 'owner' },
+    branch: { id: branchId, name: branch },
+  }));
+  const view = updates.map((u) => ({
+    ...u,
+    branch,
+    runtimeVersion: u.runtime.version,
   }));
   try {
     Object.assign(process.env, project);
@@ -486,8 +526,13 @@ test('main-card publisher checks hosted identity, freshness and post-publication
         },
       }),
     );
-    recordPreparedCard(dir, head, '58.0.0', project, (_bin, args) =>
-      args[0] === 'rev-parse' ? head : '',
+    recordPreparedCard(
+      dir,
+      head,
+      '58.0.0',
+      project,
+      (_bin, args) => (args[0] === 'rev-parse' ? head : ''),
+      delivery,
     );
     const run = async ({
       failHosted = false,
@@ -507,13 +552,17 @@ test('main-card publisher checks hosted identity, freshness and post-publication
             published
               ? drift
                 ? [
-                    { name: 'tnyx-preview', id: 'ready-id', updates: [] },
-                    { name: branch, id: 'card-id', updates },
+                    {
+                      name: 'tnyx-preview',
+                      id: '99999999-2222-4333-8444-555555555555',
+                      updates: [],
+                    },
+                    { name: branch, id: branchId, updates },
                   ]
                 : [
                     {
                       name: branch,
-                      id: 'card-id',
+                      id: branchId,
                       updates: badReceipt ? [] : updates,
                     },
                   ]
@@ -528,19 +577,20 @@ test('main-card publisher checks hosted identity, freshness and post-publication
                       name: 'production',
                       branchMapping: JSON.stringify({
                         version: 0,
-                        data: [{ branchId: 'card-id' }],
+                        data: [{ branchId: branchId }],
                       }),
-                      updateBranches: [{ name: branch, id: 'card-id' }],
+                      updateBranches: [{ name: branch, id: branchId }],
                     },
                   ]
                 : [],
           });
+        if (args[0] === 'update:view') return JSON.stringify(view);
         throw Error('Unexpected mocked command');
       };
       const options = {
         execute,
         cliExists: () => true,
-        freshBranch: () => branch,
+        delivery,
         verifySource: () => {
           sourceChecks++;
           if (stale && sourceChecks > 1) throw Error('STALE_MAIN');
@@ -555,7 +605,7 @@ test('main-card publisher checks hosted identity, freshness and post-publication
         token: 'synthetic-token',
         spawn: () => {
           published = true;
-          return { status: 0 };
+          return { status: 0, stdout: JSON.stringify(view) };
         },
       };
       try {
@@ -587,6 +637,485 @@ test('main-card publisher checks hosted identity, freshness and post-publication
     for (const key of Object.keys(process.env))
       if (!(key in previous)) delete process.env[key];
     Object.assign(process.env, previous);
+  }
+});
+
+test('Shared Main reuses the branch across revisions and reconciles a no-op before reporting', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tnyx-main-history-'));
+  const id = (n) => '11111111-2222-4333-8444-' + String(n).padStart(12, '0');
+  const branch = { id: id(1), name: 'expo-go-preview' };
+  const ready = { id: id(2), name: 'tnyx-preview' };
+  const draft = { id: id(3), name: 'pr-draft-7' };
+  const delivery = { mode: 'shared', primary: project, card: project };
+  const updates = [];
+  const view = (group) =>
+    updates
+      .filter((u) => u.group === group)
+      .map((u) => ({
+        ...u,
+        branch: branch.name,
+        runtimeVersion: u.runtime.version,
+      }));
+  let writes = 0,
+    ancestry = 0;
+  const publish = (head, drift = false) => {
+    let reads = 0;
+    recordPreparedCard(
+      dir,
+      head,
+      '58.0.0',
+      project,
+      (_bin, args) => (args[0] === 'rev-parse' ? head : ''),
+      delivery,
+    );
+    return publishMainCommand(
+      dir,
+      {
+        ...project,
+        GITHUB_SHA: head,
+        EXPO_MAIN_CARD_MODE: 'shared',
+        EXPO_CARD_SLUG: project.EXPO_SLUG,
+        EAS_CARD_PROJECT_ID: project.EAS_PROJECT_ID,
+      },
+      {
+        cliExists: () => true,
+        verifySource: () => head,
+        readConfig: () => ({ config: { sdkVersion: '58.0.0' } }),
+        verifyProject: async (selected) => assert.deepEqual(selected, project),
+        token: 'fixture',
+        execute: (_bin, args) => {
+          switch (args[0]) {
+            case 'branch:list': {
+              const rows = [
+                { ...draft, updates: [] },
+                { ...ready, updates: [] },
+              ];
+              if (updates.length)
+                rows.push({ ...branch, updates: updates.slice(0, 10) });
+              if (++reads === 2 && drift) rows.shift();
+              return JSON.stringify(reads === 1 ? rows : rows.reverse());
+            }
+            case 'channel:list':
+              return JSON.stringify({
+                currentPage: [
+                  {
+                    name: ready.name,
+                    isPaused: false,
+                    updateBranches: [ready],
+                    branchMapping: JSON.stringify({
+                      version: 0,
+                      data: [
+                        { branchId: ready.id, branchMappingLogic: 'true' },
+                      ],
+                    }),
+                  },
+                ],
+              });
+            case 'update:view':
+              return JSON.stringify(view(args[1]));
+            case 'merge-base':
+              assert.deepEqual(args, [
+                'merge-base',
+                '--is-ancestor',
+                updates[0].gitCommitHash,
+                head,
+              ]);
+              ancestry++;
+              return '';
+            default:
+              throw Error('unexpected command');
+          }
+        },
+        spawn: (_bin, args, { env }) => {
+          assert.equal(args[args.indexOf('--branch') + 1], branch.name);
+          assert.equal(env.EAS_PROJECT_ID, project.EAS_PROJECT_ID);
+          assert.equal(env.GH_TOKEN, undefined);
+          const group = id(++writes * 10);
+          updates.unshift(
+            ...['android', 'ios'].map((platform, i) => ({
+              platform,
+              id: id(writes * 10 + i + 1),
+              group,
+              branch,
+              actor: { id: 'owner' },
+              runtime: { version: 'exposdk:58.0.0' },
+              gitCommitHash: head,
+              isGitWorkingTreeDirty: false,
+            })),
+          );
+          return { status: 0, stdout: JSON.stringify(view(group)) };
+        },
+      },
+    );
+  };
+  try {
+    mkdirSync(join(dir, 'bundles'));
+    const fileMetadata = {};
+    for (const platform of ['android', 'ios']) {
+      const bundle = 'bundles/' + platform + '.js';
+      writeFileSync(join(dir, bundle), platform);
+      fileMetadata[platform] = { bundle, assets: [] };
+    }
+    writeFileSync(join(dir, 'metadata.json'), JSON.stringify({ fileMetadata }));
+    const receipts = [];
+    for (const ref of ['a', 'b', 'c', 'c'])
+      receipts.push(await publish(ref.repeat(40)));
+    assert.equal(writes, 3);
+    assert.equal(ancestry, 2);
+    assert.equal(new Set(receipts.map((r) => r.links.branch)).size, 1);
+    assert.equal(new Set(receipts.map((r) => r.links.group)).size, 3);
+    assert.deepEqual(
+      receipts.map((r) => r.unchanged),
+      [false, false, false, true],
+    );
+    assert.match(
+      formatMainCardSummary(receipts[3]),
+      /branch selection is not verified/,
+    );
+    await assert.rejects(publish('c'.repeat(40), true), /inventory changed/);
+    assert.equal(writes, 3);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('admitted Main publisher verifies Shared and Dedicated publication and rejects unsafe receipts', async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'tnyx-mode-publish-'));
+  const head = 'c'.repeat(40);
+  const id = '11111111-2222-4333-8444-555555555551';
+  const group = '11111111-2222-4333-8444-555555555552';
+  const branch = 'expo-go-preview';
+  const rows = ['android', 'ios'].map((platform, i) => ({
+    platform,
+    id: `11111111-2222-4333-8444-55555555555${i + 3}`,
+    group,
+    runtime: { version: 'exposdk:58.0.0' },
+    gitCommitHash: head,
+    isGitWorkingTreeDirty: false,
+    branch: { id, name: branch },
+    actor: { id: 'actor' },
+  }));
+  const views = rows.map((u) => ({
+    id: u.id,
+    group,
+    branch,
+    gitCommitHash: head,
+    platform: u.platform,
+    runtimeVersion: u.runtime.version,
+  }));
+  try {
+    mkdirSync(join(dir, 'bundles'));
+    writeFileSync(join(dir, 'bundles/android.js'), 'android');
+    writeFileSync(join(dir, 'bundles/ios.js'), 'ios');
+    writeFileSync(
+      join(dir, 'metadata.json'),
+      JSON.stringify({
+        fileMetadata: {
+          android: { bundle: 'bundles/android.js', assets: [] },
+          ios: { bundle: 'bundles/ios.js', assets: [] },
+        },
+      }),
+    );
+    const run = async (mode, scenario = {}) => {
+      // Bind each prepared input to its own admission, including the primary project.
+      const olderIdentity = (u, i) => ({
+        gitCommitHash: 'b'.repeat(40),
+        id:
+          scenario.reuseId && !i
+            ? u.id
+            : '55555555-2222-4333-8444-55555555555' + i,
+        group: scenario.reuseGroup
+          ? u.group
+          : '55555555-2222-4333-8444-555555555559',
+      });
+      let writes = 0;
+      const other = {
+        name: 'tnyx-preview',
+        id: '11111111-2222-4333-8444-555555555559',
+        updates: [],
+      };
+      const getMain = () => ({
+        name: branch,
+        id:
+          scenario.changedId && writes
+            ? '11111111-2222-4333-8444-555555555558'
+            : id,
+        updates: scenario.empty
+          ? []
+          : rows.map((u, i) => ({
+              ...u,
+              ...(scenario.dirty ? { isGitWorkingTreeDirty: null } : {}),
+              ...(scenario.splitActor && i
+                ? { actor: { id: 'different' } }
+                : {}),
+              ...(scenario.rollback ? { isRollBackToEmbedded: true } : {}),
+              ...(scenario.rollout ? { rolloutPercentage: 10 } : {}),
+              ...(scenario.otherEnvironment
+                ? { environment: 'production' }
+                : {}),
+              ...(scenario.badRuntime ? { runtime: { version: 'wrong' } } : {}),
+              ...(scenario.badSha ? { gitCommitHash: 'd'.repeat(40) } : {}),
+              ...(scenario.older && !writes ? olderIdentity(u, i) : {}),
+              ...(scenario.wrongMessage ? { message: 'wrong source' } : {}),
+              ...(scenario.badGroup && i === 1 ? { group: id } : {}),
+              ...(scenario.badPlatform && i === 1
+                ? { platform: 'android' }
+                : {}),
+              ...(scenario.badUpdateId && i === 1 ? { id: rows[0].id } : {}),
+            })),
+      });
+      const execute = (_bin, args) => {
+        if (args[0] === 'branch:list') {
+          if (scenario.rawFailure) throw Error('SYNTHETIC_PRIVATE_MARKER');
+          if (scenario.invalidJson) return 'SYNTHETIC_PRIVATE_MARKER';
+          const selected = scenario.preexisting || writes ? [getMain()] : [];
+          if (scenario.extraPlatform)
+            selected[0].updates.push({
+              ...rows[0],
+              id: '55555555-2222-4333-8444-555555555558',
+            });
+          if (scenario.idAlias)
+            selected[0].updates.push({
+              ...rows[0],
+              group: '55555555-2222-4333-8444-555555555558',
+            });
+          if (scenario.unknown)
+            selected.push({
+              ...other,
+              name: 'production',
+              id: '11111111-2222-4333-8444-555555555554',
+            });
+          if (scenario.siblingDrift && writes)
+            other.id = '11111111-2222-4333-8444-555555555555';
+          const extras = scenario.paged
+            ? Array.from({ length: 50 }, (_, i) => ({
+                name: `pr-draft-${i + 1}`,
+                id: `22222222-2222-4222-8222-${String(i).padStart(12, '0')}`,
+                updates: [],
+              }))
+            : [];
+          const inventory =
+            mode === 'shared' ? [other, ...extras, ...selected] : selected;
+          if (scenario.extraDedicated) inventory.push(other);
+          if (scenario.multiMain && inventory.length)
+            inventory.push({
+              ...getMain(),
+              id: '33333333-3333-4333-8333-333333333333',
+              name: 'expo-go-preview-33333333-3333-4333-8333-333333333333',
+            });
+          if (scenario.duplicate && inventory.length)
+            inventory.push({ ...inventory[0] });
+          const offset = Number(args[args.indexOf('--offset') + 1]);
+          if (scenario.malformed) return '{}';
+          if (scenario.repeated)
+            return JSON.stringify(Array.from({ length: 50 }, () => other));
+          return JSON.stringify(inventory.slice(offset, offset + 50));
+        }
+        if (args[0] === 'channel:list')
+          return JSON.stringify({
+            currentPage: scenario.badMapping
+              ? [
+                  {
+                    name: other.name,
+                    branchMapping: 'SYNTHETIC_PRIVATE_MARKER',
+                    updateBranches: [other],
+                  },
+                ]
+              : scenario.mapped
+                ? [
+                    {
+                      name: 'production',
+                      branchMapping: JSON.stringify({
+                        version: 0,
+                        data: [{ branchId: id }],
+                      }),
+                      updateBranches: [{ name: branch, id }],
+                    },
+                  ]
+                : [],
+          });
+        if (args[0] === 'update:view')
+          return JSON.stringify(
+            scenario.badView || (scenario.badPostView && writes)
+              ? []
+              : views.map((v, i) =>
+                  scenario.older && !writes
+                    ? { ...v, ...olderIdentity(v, i) }
+                    : scenario.wrongViewMessage
+                      ? { ...v, message: 'wrong source' }
+                      : v,
+                ),
+          );
+        if (args[0] === 'merge-base' && scenario.older) {
+          if (scenario.untrustedHistory) throw Error('unknown ancestor');
+          return '';
+        }
+        throw Error('Unexpected command');
+      };
+      const primary =
+        mode === 'dedicated'
+          ? {
+              ...project,
+              EXPO_SLUG: 'other',
+              EAS_PROJECT_ID: '11111111-2222-4333-8444-555555555550',
+            }
+          : project;
+      recordPreparedCard(
+        dir,
+        head,
+        '58.0.0',
+        project,
+        (_bin, args) => (args[0] === 'rev-parse' ? head : ''),
+        {
+          mode: scenario.wrongMode ? 'shared' : mode,
+          primary: scenario.wrongMode ? project : primary,
+          card: project,
+        },
+      );
+      const opts = {
+        execute,
+        cliExists: () => true,
+        verifySource: () => {
+          if (scenario.stale) throw Error('STALE_MAIN');
+          return head;
+        },
+        readConfig: () => ({ config: { sdkVersion: '58.0.0' } }),
+        verifyProject: async () => {},
+        token: 'fixture',
+        spawn: () => {
+          writes++;
+          return scenario.ambiguous
+            ? { status: 1 }
+            : {
+                status: 0,
+                stdout: JSON.stringify(
+                  scenario.badPublication
+                    ? []
+                    : scenario.wrongMutationMessage
+                      ? views.map((v) => ({ ...v, message: 'wrong source' }))
+                      : views,
+                ),
+              };
+        },
+      };
+      try {
+        return {
+          receipt: await publishMainCommand(
+            dir,
+            {
+              ...primary,
+              EXPO_MAIN_CARD_MODE: mode,
+              EXPO_CARD_SLUG: scenario.wrongArtifact
+                ? 'different-card'
+                : project.EXPO_SLUG,
+              EAS_CARD_PROJECT_ID: scenario.wrongArtifact
+                ? '33333333-3333-4333-8333-333333333333'
+                : project.EAS_PROJECT_ID,
+              GITHUB_SHA: head,
+            },
+            opts,
+          ),
+          writes,
+        };
+      } catch (error) {
+        return { error, writes };
+      }
+    };
+    for (const mode of ['shared', 'dedicated']) {
+      const outcome = await run(mode);
+      assert.ifError(outcome.error);
+      assert.equal(outcome.writes, 1);
+      assert.equal(outcome.receipt.mode, mode);
+      assert.equal(outcome.receipt.branchId, id);
+      assert.equal(
+        new URL(outcome.receipt.links.branch).searchParams.get('branchId'),
+        id,
+      );
+      assert.equal(
+        new URL(outcome.receipt.links.group).searchParams.get('groupId'),
+        group,
+      );
+      assert.match(
+        formatMainCardSummary(outcome.receipt),
+        /Verified Main Preview/,
+      );
+    }
+    assert.equal((await run('shared', { preexisting: true })).writes, 0);
+    assert.equal((await run('dedicated', { preexisting: true })).writes, 0);
+    const older = await run('shared', { preexisting: true, older: true });
+    assert.ifError(older.error);
+    assert.equal(older.writes, 1);
+    for (const failure of ['rawFailure', 'invalidJson', 'badMapping']) {
+      const r = await run('shared', { [failure]: true });
+      assert(r.error);
+      assert.equal(r.writes, 0);
+      assert.doesNotMatch(r.error.message, /SYNTHETIC_PRIVATE_MARKER/);
+    }
+    for (const failure of ['reuseId', 'reuseGroup', 'wrongMutationMessage']) {
+      const r = await run('shared', {
+        preexisting: true,
+        older: true,
+        [failure]: true,
+      });
+      assert.match(r.error.message, /Inspect .* before retrying/);
+      assert.equal(r.writes, 1);
+      assert.equal(r.receipt, undefined);
+    }
+    const paged = await run('shared', { preexisting: true, paged: true });
+    assert.ifError(paged.error);
+    assert.equal(paged.writes, 0);
+    for (const scenario of [
+      { dirty: true, preexisting: true },
+      { badView: true, preexisting: true },
+      { empty: true, preexisting: true },
+      { duplicate: true, preexisting: true },
+      { multiMain: true },
+      { malformed: true },
+      { repeated: true },
+      { mapped: true, preexisting: true },
+      { badRuntime: true, preexisting: true },
+      { badSha: true, preexisting: true },
+      { badGroup: true, preexisting: true },
+      { badPlatform: true, preexisting: true },
+      { badUpdateId: true, preexisting: true },
+      { older: true, preexisting: true, untrustedHistory: true },
+      { stale: true },
+      { ambiguous: true },
+      { changedId: true },
+      { changedId: true, preexisting: true, older: true },
+      { badPublication: true },
+      { badPostView: true },
+    ]) {
+      const outcome = await run('shared', scenario);
+      assert(outcome.error);
+      assert.equal(outcome.receipt, undefined);
+      assert(outcome.writes <= 1);
+    }
+    assert((await run('dedicated', { extraDedicated: true })).error);
+    for (const scenario of [
+      { unknown: true },
+      { preexisting: true, extraPlatform: true },
+      { preexisting: true, idAlias: true },
+      { preexisting: true, wrongMessage: true },
+      { preexisting: true, wrongViewMessage: true },
+      { splitActor: true, preexisting: true },
+      { rollback: true, preexisting: true },
+      { rollout: true, preexisting: true },
+      { otherEnvironment: true, preexisting: true },
+      { siblingDrift: true },
+    ]) {
+      const outcome = await run('shared', scenario);
+      assert(outcome.error, JSON.stringify(scenario));
+      assert.equal(outcome.writes, scenario.siblingDrift ? 1 : 0);
+    }
+    const wrongMode = await run('dedicated', { wrongMode: true });
+    assert(wrongMode.error);
+    assert.equal(wrongMode.writes, 0);
+    const mismatched = await run('dedicated', { wrongArtifact: true });
+    assert(mismatched.error);
+    assert.equal(mismatched.writes, 0);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 
@@ -837,7 +1366,10 @@ test('draft_update enforces Draft PR admission, source scope, channel isolation,
     branch: 'pr-draft-12',
     gitCommitHash: base,
     runtimeVersion: 'exposdk:58.0.0',
-    id: '11111111-2222-4333-8444-555555555555',
+    id:
+      platform === 'android'
+        ? '11111111-2222-4333-8444-555555555555'
+        : '11111111-2222-4333-8444-555555555556',
     group: 'aaaaaaaa-bbbb-4ccc-8ddd-eeeeeeeeeeee',
   });
   assert.match(
@@ -850,6 +1382,16 @@ test('draft_update enforces Draft PR admission, source scope, channel isolation,
       base,
     ),
     /isolated EAS branch `pr-draft-12`/,
+  );
+  assert.throws(() =>
+    formatDraftSummary(
+      [u('android'), { ...u('ios'), id: u('android').id }],
+      '12',
+      head,
+      'all',
+      'exposdk:58.0.0',
+      base,
+    ),
   );
   assert.throws(() =>
     formatDraftSummary(
@@ -878,7 +1420,8 @@ test('Android QA APK source selector admits main or non-behind owner PR with eph
     GITHUB_RUN_ATTEMPT: '1',
     GITHUB_SHA: mainSha,
     GITHUB_WORKFLOW_SHA: mainSha,
-    GITHUB_WORKFLOW_REF: 'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main',
+    GITHUB_WORKFLOW_REF:
+      'im-tnyx/Tnyx/.github/workflows/mobile-qa-build.yml@refs/heads/main',
     GITHUB_RUN_ID: '123',
     QA_PLATFORM: 'android',
     QA_MODE: 'build',
@@ -1488,28 +2031,43 @@ test('main-card and manual publisher share a non-cancelling job boundary', () =>
 });
 
 test('Ready OTA destination rejects unsafe channel mappings', () => {
-  const branch = [{ name: 'tnyx-preview', id: 'branch-ready' }];
+  const readyId = '11111111-2222-4333-8444-555555555551';
+  const branch = [{ name: 'tnyx-preview', id: readyId, updates: [] }];
   const channel = (name, id) => ({
     name,
-    branchMapping: JSON.stringify({ version: 0, data: [{ branchId: id }] }),
+    branchMapping: JSON.stringify({
+      version: 0,
+      data: [{ branchId: id, branchMappingLogic: 'true' }],
+    }),
+    updateBranches: [{ id, name }],
   });
   const list = (branches, channels) => (_eas, command) =>
     command === 'branch:list' ? branches : channels;
   requireReadyDestination(
     'eas',
     'before',
-    list(branch, [channel('tnyx-preview', 'branch-ready')]),
+    list(branch, [channel('tnyx-preview', readyId)]),
   );
   requireReadyDestination(
     'eas',
     'after',
-    list(branch, [channel('tnyx-preview', 'branch-ready')]),
+    list(branch, [channel('tnyx-preview', readyId)]),
+  );
+  assert.throws(() =>
+    requireReadyDestination(
+      'eas',
+      'before',
+      list(
+        [...branch, { ...branch[0], name: 'pr-draft-1' }],
+        [channel('tnyx-preview', readyId)],
+      ),
+    ),
   );
   const mixed = {
-    ...channel('tnyx-preview', 'branch-ready'),
+    ...channel('tnyx-preview', readyId),
     branchMapping: JSON.stringify({
       version: 0,
-      data: [{ branchId: 'branch-ready' }, { branchId: 'branch-other' }],
+      data: [{ branchId: readyId }, { branchId: 'branch-other' }],
     }),
   };
   assert.throws(() =>
@@ -1517,7 +2075,7 @@ test('Ready OTA destination rejects unsafe channel mappings', () => {
   );
   const inconsistent = {
     ...channel('tnyx-preview', 'branch-other'),
-    updateBranches: [{ id: 'branch-ready', name: 'tnyx-preview' }],
+    updateBranches: [{ id: readyId, name: 'tnyx-preview' }],
   };
   assert.throws(() =>
     requireReadyDestination('eas', 'before', list(branch, [inconsistent])),
@@ -1525,8 +2083,29 @@ test('Ready OTA destination rejects unsafe channel mappings', () => {
   assert.throws(() =>
     requireReadyDestination(
       'eas',
+      'before',
+      list(branch, [
+        { ...channel('tnyx-preview', readyId), updateBranches: [] },
+      ]),
+    ),
+  );
+  assert.throws(() =>
+    requireReadyDestination(
+      'eas',
+      'before',
+      list(branch, [
+        {
+          ...channel('tnyx-preview', readyId),
+          updateBranches: undefined,
+        },
+      ]),
+    ),
+  );
+  assert.throws(() =>
+    requireReadyDestination(
+      'eas',
       'after',
-      list(branch, [channel('production', 'branch-ready')]),
+      list(branch, [channel('production', readyId)]),
     ),
   );
   assert.throws(() =>
@@ -1537,6 +2116,16 @@ test('Ready OTA destination rejects unsafe channel mappings', () => {
     ),
   );
   assert.throws(() => requireReadyDestination('eas', 'after', list([], [])));
+  assert.throws(() =>
+    requireReadyDestination(
+      'eas',
+      'before',
+      list(branch, [
+        channel('tnyx-preview', readyId),
+        channel('tnyx-preview', readyId),
+      ]),
+    ),
+  );
 });
 
 test('OTA artifact hashes bind the exact file set and admitted Ready source', () => {

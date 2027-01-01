@@ -1,6 +1,6 @@
 # Codespaces Live: protected delivery and activation
 
-This runbook is for **after normal protected PR3 merge**, with separate Owner authorization for hosted execution. It does not authorize a merge or current Codespace operation. Local Linux/root and Docker fixtures are pre-merge evidence; actual Codespace55382543 and physical Expo Go acceptance remain pending.
+Use this runbook after protected delivery with separate Owner authorization for hosted execution. The post-PR #5 credential-free proof applies to its exact installed control revision. On a later main revision, keep Live disabled and reconcile the existing protected installation, ledger and signed provenance before any new activation. Never overwrite protected state or reuse an old proof as current acceptance. Physical Expo Go testing remains separate.
 
 ## 1. Verify the landed control plane
 
@@ -8,7 +8,7 @@ Before any operation on the delivered workflow, including Stop and emergency Sto
 
 Use only `im-tnyx/Tnyx` (1496080772), dedicated preview `orange-guide-69j74gg74vjpf5r9v` (55382543), Owner271889561. Exclude the editing Codespace. Record its initial state, immutable identity, installed versions, Docker capability, root/sudo access and protected-storage ownership. No arbitrary PR script receives root. Keep the existing editing workspace untouched.
 
-On an external authenticated operator, read current main and the merged PR3 revision, GitHub verified signature and tree. In a fresh root-owned checkout of that exact landed main, verify HEAD, origin/main and the signature using a separately provisioned public signer trust file. Keep checkout and `.git` root-owned0700, with no replaceable ancestor. The installer accepts SSH allowed-signers or an OpenPGP keyring; use the actual landed commit's signature format and independently established signer. Do not invent a signer, disable verification or install an unmerged candidate. The repository is currently public; credential-free source preparation fails closed if anonymous source access later becomes unavailable.
+On an external authenticated operator, read current main and the applicable landed revision, GitHub verified signature and tree. In a fresh root-owned checkout of that exact landed main, verify HEAD, origin/main and the signature using a separately provisioned public signer trust file. Keep checkout and `.git` root-owned0700, with no replaceable ancestor. The installer accepts SSH allowed-signers or an OpenPGP keyring; use the actual landed commit's signature format and independently established signer. Do not invent a signer, disable verification or install an unmerged candidate. The repository is currently public; credential-free source preparation fails closed if anonymous source access later becomes unavailable.
 
 ## 2. Build the standard pinned tool images
 

@@ -3,6 +3,7 @@
 import { appendFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { fileURLToPath } from 'node:url';
+import { isDeepStrictEqual } from 'node:util';
 
 const name = /^[a-z0-9][a-z0-9_-]{0,127}$/;
 const uuid =
@@ -16,6 +17,7 @@ export function requireRuntimeProject(env = process.env) {
     EAS_PROJECT_ID: env.EAS_PROJECT_ID,
   };
   if (
+    Object.values(project).some((value) => typeof value !== 'string') ||
     !name.test(project.EXPO_OWNER ?? '') ||
     !name.test(project.EXPO_SLUG ?? '') ||
     !uuid.test(project.EAS_PROJECT_ID ?? '') ||
@@ -96,7 +98,18 @@ export async function requireHostedProject(project, token, request = fetch) {
   return requireHostedProjectMetadata(app, project);
 }
 
-export async function requireCloudEnvironment(project, token, request = fetch) {
+export function requireCloudEnvironment(project, token, request = fetch) {
+  return checkPreviewEnvironment(project, token, request, true);
+}
+
+// Even with --skip-bundler, EAS Update requests the preview environment.
+// Updates may use only the admitted local identity, cloud builds also need
+// the public trio configured on the service for remote compilation.
+export function requireUpdateEnvironment(project, token, request = fetch) {
+  return checkPreviewEnvironment(project, token, request, false);
+}
+
+async function checkPreviewEnvironment(project, token, request, cloudBuild) {
   // Use the regular environmentVariables field used by the pinned CLI. Read only
   // public identity values; inventory checks never request file contents.
   const app = await expoQuery(
@@ -132,8 +145,15 @@ export async function requireCloudEnvironment(project, token, request = fetch) {
     )
   )
     throw Error('Preview environment contains unreviewed build inputs.');
+  const projectKeys = app.inventory
+    .filter((v) => Object.hasOwn(project, v.name))
+    .map((v) => v.name);
+  if (shared.some((v) => Object.hasOwn(project, v.name)))
+    throw Error('Account identity may not shadow the project.');
+  if (!cloudBuild && !projectKeys.length && !app.identity.length) return;
   if (
-    shared.some((v) => Object.hasOwn(project, v.name)) ||
+    projectKeys.length !== 3 ||
+    new Set(projectKeys).size !== 3 ||
     app.identity.length !== 3 ||
     Object.entries(project).some(
       ([name, value]) =>
@@ -148,8 +168,49 @@ export async function requireCloudEnvironment(project, token, request = fetch) {
     )
   )
     throw Error(
-      'Cloud preview public identity differs from the repository configuration.',
+      'Preview public identity differs from the repository configuration.',
     );
+}
+
+export function resolveDeliveryIdentity(env = process.env) {
+  const primary = requireRuntimeProject(env);
+  const mode = env.EXPO_MAIN_CARD_MODE;
+  if (mode !== undefined && typeof mode !== 'string') {
+    throw new Error('Invalid main card mode.');
+  }
+  if (mode && !['shared', 'dedicated', 'disabled'].includes(mode)) {
+    throw new Error('Invalid main card mode.');
+  }
+  const slug = env.EXPO_CARD_SLUG;
+  const id = env.EAS_CARD_PROJECT_ID;
+  const absentSlug = slug === undefined || slug === '';
+  const absentId = id === undefined || id === '';
+  if (absentSlug !== absentId) throw new Error('Incomplete card identity.');
+  const card = absentSlug
+    ? null
+    : requireRuntimeProject({
+        ...primary,
+        EXPO_SLUG: slug,
+        EAS_PROJECT_ID: id,
+      });
+  const sameSlug = card && card.EXPO_SLUG === primary.EXPO_SLUG;
+  const sameId = card && card.EAS_PROJECT_ID === primary.EAS_PROJECT_ID;
+  if (card && Boolean(sameSlug) !== Boolean(sameId)) {
+    throw new Error('Inconsistent card identity.');
+  }
+  const resolvedMode = mode || (card ? 'dedicated' : 'disabled');
+  if (resolvedMode === 'shared') {
+    if (card && !sameSlug) throw new Error('Shared card identity differs.');
+    return { mode: resolvedMode, primary, card: card || { ...primary } };
+  }
+  if (resolvedMode === 'dedicated' && (!card || sameSlug)) {
+    throw new Error('Dedicated card identity must be distinct.');
+  }
+  return {
+    mode: resolvedMode,
+    primary,
+    card: resolvedMode === 'disabled' ? null : card,
+  };
 }
 
 export function cardProject(env) {
@@ -170,6 +231,40 @@ export function cardProject(env) {
   return card;
 }
 
+// The two publisher entry points also accept an already admitted context in tests.
+// Never infer a missing context from ambient variables in a credentialed operation.
+export function requireDeliveryContext(delivery) {
+  if (!delivery?.mode || !delivery.primary || !Object.hasOwn(delivery, 'card'))
+    throw Error('Admitted delivery context required.');
+  const resolved = resolveDeliveryIdentity({
+    ...requireRuntimeProject(delivery.primary),
+    EXPO_MAIN_CARD_MODE: delivery.mode,
+    EXPO_CARD_SLUG: delivery.card?.EXPO_SLUG,
+    EAS_CARD_PROJECT_ID: delivery.card?.EAS_PROJECT_ID,
+  });
+  if (!isDeepStrictEqual(delivery, resolved))
+    throw Error('Conflicting admitted delivery context.');
+  return resolved;
+}
+
+// Publisher inputs are resolved admission outputs, including the selected Card pair.
+export function admittedDelivery(env) {
+  if (
+    !env.EXPO_MAIN_CARD_MODE ||
+    !Object.hasOwn(env, 'EXPO_CARD_SLUG') ||
+    !Object.hasOwn(env, 'EAS_CARD_PROJECT_ID')
+  )
+    throw Error('Missing admitted delivery outputs.');
+  const delivery = resolveDeliveryIdentity(env);
+  if (
+    (env.EXPO_CARD_SLUG || '') !== (delivery.card?.EXPO_SLUG || '') ||
+    (env.EAS_CARD_PROJECT_ID || '') !== (delivery.card?.EAS_PROJECT_ID || '')
+  ) {
+    throw Error('Admitted Card outputs differ from resolved destination.');
+  }
+  return delivery;
+}
+
 if (
   process.argv[1] &&
   resolve(process.argv[1]) === fileURLToPath(import.meta.url)
@@ -180,24 +275,21 @@ if (
   ) {
     throw new Error('Use emit in the trusted admission job.');
   }
-  const project =
-    process.argv[2] === 'emit-card'
-      ? cardProject(process.env)
-      : requireRuntimeProject();
-  if (process.argv[2] === 'emit-preview') {
-    const card = cardProject(process.env);
-    if (card)
-      appendFileSync(
-        process.env.GITHUB_OUTPUT,
-        `card_slug=${card.EXPO_SLUG}\ncard_project=${card.EAS_PROJECT_ID}\n`,
-      );
-  }
-  if (!project) {
-    console.log('::notice::Main Card pending dedicated project configuration.');
-    process.exit(0);
-  }
-  appendFileSync(
-    process.env.GITHUB_OUTPUT,
-    `owner=${project.EXPO_OWNER}\nslug=${project.EXPO_SLUG}\nproject_id=${project.EAS_PROJECT_ID}\n`,
-  );
+  const command = process.argv[2];
+  const delivery =
+    command === 'emit' ? null : resolveDeliveryIdentity(process.env);
+  const primary = delivery?.primary ?? requireRuntimeProject();
+  const outputs = {
+    owner: primary.EXPO_OWNER,
+    slug: primary.EXPO_SLUG,
+    project_id: primary.EAS_PROJECT_ID,
+  };
+  if (delivery)
+    Object.assign(outputs, {
+      mode: delivery.mode,
+      card_slug: delivery.card?.EXPO_SLUG ?? '',
+      card_project: delivery.card?.EAS_PROJECT_ID ?? '',
+    });
+  for (const [key, value] of Object.entries(outputs))
+    appendFileSync(process.env.GITHUB_OUTPUT, key + '=' + value + '\n');
 }

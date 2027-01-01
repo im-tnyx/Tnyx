@@ -1,10 +1,21 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
 import { readFileSync } from 'node:fs';
-import { cardProject, requireCloudEnvironment } from '../expo-identity.mjs';
+import {
+  cardProject,
+  requireCloudEnvironment,
+  requireUpdateEnvironment,
+  requireHostedProjectMetadata,
+  resolveDeliveryIdentity,
+} from '../expo-identity.mjs';
 import { selectPreviewSource } from '../preview-source.mjs';
 import { inspectDownload, verifyBuilds } from '../eas.mjs';
-import { selectCardBranch } from '../main-card.mjs';
+import {
+  inspectMainBranchInventory,
+  mainPreviewQrLinks,
+  publishMainCard,
+  selectCardBranch,
+} from '../main-card.mjs';
 import { assertUnmapped } from '../draft-preview.mjs';
 import { requireManualCardCompatibility } from '../publication-coordination.mjs';
 
@@ -32,6 +43,167 @@ const project = {
   EXPO_SLUG: 'test-app',
   EAS_PROJECT_ID: '12345678-1234-4234-8234-123456789abc',
 };
+test('disabled Main publisher returns before any credentialed operation', async () => {
+  const forbidden = () =>
+    assert.fail('disabled publisher invoked an operation');
+  const result = await publishMainCard('/unused', 'a'.repeat(40), {
+    delivery: { mode: 'disabled', primary: project, card: null },
+    execute: forbidden,
+    spawn: forbidden,
+    verifySource: forbidden,
+    verifyProject: forbidden,
+    readConfig: forbidden,
+    cliExists: forbidden,
+  });
+  assert.deepEqual(result, { mode: 'disabled', skipped: true });
+});
+test('Main inventory detects ambiguity independent of branch order', () => {
+  const row = (name, id) => ({ name, id, updates: [] });
+  const main = row('expo-go-preview', '12345678-1234-4234-8234-123456789abc');
+  const ready = row('tnyx-preview', '12345678-1234-4234-8234-123456789abd');
+  const draft = row('pr-draft-7', '12345678-1234-4234-8234-123456789abe');
+  assert.deepEqual(
+    inspectMainBranchInventory([ready, draft, main], 'shared'),
+    main,
+  );
+  assert.equal(inspectMainBranchInventory([ready], 'shared'), null);
+  assert.deepEqual(inspectMainBranchInventory([main], 'dedicated'), main);
+  assert.throws(() => inspectMainBranchInventory([ready, main], 'dedicated'));
+  assert.throws(() =>
+    inspectMainBranchInventory([main, { ...main }], 'shared'),
+  );
+  assert.throws(() =>
+    inspectMainBranchInventory([main, { ...draft, id: main.id }], 'shared'),
+  );
+  assert.throws(() =>
+    inspectMainBranchInventory(
+      [
+        main,
+        {
+          ...draft,
+          name: 'expo-go-preview-12345678-1234-4234-8234-123456789abe',
+        },
+      ],
+      'shared',
+    ),
+  );
+  for (const bad of [
+    null,
+    {},
+    { ...main, id: 'bad' },
+    { ...main, updates: null },
+  ]) {
+    assert.throws(() => inspectMainBranchInventory([bad], 'shared'));
+  }
+  assert.throws(() => inspectMainBranchInventory([], 'disabled'));
+});
+
+test('Main QR URLs use validated project, branch and group identifiers', () => {
+  const projectId = '12345678-1234-4234-8234-123456789abc';
+  const branchId = '12345678-1234-4234-8234-123456789abd';
+  const groupId = '12345678-1234-4234-8234-123456789abe';
+  const links = mainPreviewQrLinks(projectId, branchId, groupId);
+  const branch = new URL(links.branch);
+  const group = new URL(links.group);
+  assert.equal(
+    branch.origin + branch.pathname,
+    'https://qr.expo.dev/eas-update',
+  );
+  assert.equal(branch.searchParams.get('projectId'), projectId);
+  assert.equal(branch.searchParams.get('branchId'), branchId);
+  assert.equal(group.searchParams.get('groupId'), groupId);
+  assert.throws(() => mainPreviewQrLinks(projectId, '../branch', groupId));
+});
+test('delivery identity resolves explicit and legacy modes without changing publisher admission', () => {
+  const same = {
+    EXPO_CARD_SLUG: project.EXPO_SLUG,
+    EAS_CARD_PROJECT_ID: project.EAS_PROJECT_ID,
+  };
+  const other = {
+    EXPO_CARD_SLUG: 'other-app',
+    EAS_CARD_PROJECT_ID: '12345678-1234-4234-8234-123456789abd',
+  };
+  const resolveMode = (mode, fields = {}) =>
+    resolveDeliveryIdentity({
+      ...project,
+      ...fields,
+      EXPO_MAIN_CARD_MODE: mode,
+    });
+  for (const fields of [{}, same]) {
+    assert.deepEqual(resolveMode('shared', fields), {
+      mode: 'shared',
+      primary: project,
+      card: project,
+    });
+  }
+  assert.deepEqual(resolveMode('dedicated', other), {
+    mode: 'dedicated',
+    primary: project,
+    card: {
+      ...project,
+      EXPO_SLUG: other.EXPO_CARD_SLUG,
+      EAS_PROJECT_ID: other.EAS_CARD_PROJECT_ID,
+    },
+  });
+  for (const fields of [{}, same, other]) {
+    assert.deepEqual(resolveMode('disabled', fields), {
+      mode: 'disabled',
+      primary: project,
+      card: null,
+    });
+  }
+  assert.equal(resolveMode('', other).mode, 'dedicated');
+  assert.equal(resolveMode(undefined).mode, 'disabled');
+  assert.throws(() => resolveMode('', same));
+  assert.throws(() => cardProject({ ...project, ...same }));
+  for (const mode of ['shared', 'dedicated', 'disabled', '']) {
+    for (const fields of [
+      { EXPO_CARD_SLUG: 'other' },
+      { EAS_CARD_PROJECT_ID: other.EAS_CARD_PROJECT_ID },
+      { ...other, EXPO_CARD_SLUG: 'Bad Slug' },
+      { ...other, EAS_CARD_PROJECT_ID: '00000000-0000-0000-0000-000000000000' },
+      { ...other, EAS_CARD_PROJECT_ID: project.EAS_PROJECT_ID },
+      { ...other, EXPO_CARD_SLUG: project.EXPO_SLUG },
+    ])
+      assert.throws(() => resolveMode(mode, fields));
+  }
+  for (const fields of [
+    other,
+    { ...other, EAS_CARD_PROJECT_ID: project.EAS_PROJECT_ID },
+    { ...other, EXPO_CARD_SLUG: project.EXPO_SLUG },
+  ]) {
+    assert.throws(() => resolveMode('shared', fields));
+  }
+  for (const fields of [
+    {},
+    same,
+    { ...other, EAS_CARD_PROJECT_ID: project.EAS_PROJECT_ID },
+    { ...other, EXPO_CARD_SLUG: project.EXPO_SLUG },
+  ]) {
+    assert.throws(() => resolveMode('dedicated', fields));
+  }
+  for (const mode of ['Shared', ' shared', 'off', 1, null])
+    assert.throws(() => resolveMode(mode));
+  for (const fields of [
+    { EXPO_OWNER: '' },
+    { EXPO_SLUG: 'BAD SLUG' },
+    { EAS_PROJECT_ID: 'not-a-uuid' },
+    { EAS_PROJECT_ID: '00000000-0000-0000-0000-000000000000' },
+  ])
+    assert.throws(() => resolveMode('shared', fields));
+  assert.throws(() =>
+    requireHostedProjectMetadata(
+      { id: project.EAS_PROJECT_ID, fullName: '@wrong/app' },
+      project,
+    ),
+  );
+  assert.throws(() =>
+    requireHostedProjectMetadata(
+      { id: other.EAS_CARD_PROJECT_ID, fullName: '@test-owner/test-app' },
+      project,
+    ),
+  );
+});
 const env = {
   OPERATION: 'build_preview',
   EXPECTED_HEAD: main,
@@ -46,8 +218,13 @@ test('cloud worker preview identity must match public repository configuration',
     type: 'STRING',
     visibility: 'PUBLIC',
   }));
-  const check = (inventory, identity, shared = []) =>
-    requireCloudEnvironment(
+  const check = (
+    inventory,
+    identity,
+    shared = [],
+    verify = requireCloudEnvironment,
+  ) =>
+    verify(
       project,
       'fixture',
       async () =>
@@ -68,6 +245,26 @@ test('cloud worker preview identity must match public repository configuration',
         ),
     );
   await check(values, values);
+  const update = (inventory, identity, shared = []) =>
+    check(inventory, identity, shared, requireUpdateEnvironment);
+  await update([], []);
+  await update(values, values);
+  await assert.rejects(check([], []));
+  await assert.rejects(update(values.slice(1), values.slice(1)));
+  await assert.rejects(
+    update(values, [...values.slice(1), { ...values[0], value: 'elsewhere' }]),
+  );
+  await assert.rejects(update([], [], [values[0]]));
+  await assert.rejects(
+    update(
+      [
+        ...values,
+        { ...values[0], name: 'TNYX_APP_VARIANT', value: 'production' },
+      ],
+      values,
+    ),
+  );
+  await assert.rejects(update([...values, values[0]], values));
   await assert.rejects(
     check(
       [...values, { name: 'OTHER', type: 'STRING', visibility: 'SECRET' }],
@@ -266,7 +463,7 @@ test('public interface routes to a reusable publisher and keeps protected Contro
     ci.indexOf('      - name: Validate Android and iOS QA bundles'),
     ci.indexOf('      - name: Prepare main Expo Go Projects card'),
   );
-  assert.match(qaExport, /if: steps\.identity\.outputs\.project_id == ''/);
+  assert.match(qaExport, /if: steps\.identity\.outputs\.card_project == ''/);
   assert.match(qaExport, /expo export --platform android --platform ios/);
   assert.doesNotMatch(qaExport, /secrets\.|upload-artifact|github\.event_name/);
 });

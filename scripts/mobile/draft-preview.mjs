@@ -20,15 +20,28 @@ import {
   requireCurrentMain,
   root,
 } from '../mobile/common.mjs';
-import { verifyOtaBundle } from '../mobile/main-card.mjs';
+import {
+  verifyOtaBundle,
+  inspectMainBranchInventory,
+  inspectMainProvenance,
+  latestBranchUpdates,
+} from '../mobile/main-card.mjs';
 import { validatePR } from '../codespaces/pull-latest-pr.mjs';
 import {
-  cardProject,
+  admittedDelivery as requireAdmittedDelivery,
   requireHostedProject,
+  requireUpdateEnvironment,
   requirePreviewConfig,
   requireRuntimeProject,
+  requireDeliveryContext,
 } from './expo-identity.mjs';
-import { requireManualCardCompatibility } from './publication-coordination.mjs';
+import {
+  readEasJson,
+  readEasPages,
+  requireNewUpdateGroup,
+  requirePreviewChannels,
+  requireStableBranches,
+} from './publication-coordination.mjs';
 
 const sha = /^[0-9a-f]{40}$/;
 const uuid = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
@@ -185,6 +198,7 @@ export function requireIsolation(eas, branch, phase, list = readEasPages) {
     }
     const channels = list(eas, 'channel:list', 25, (v) => v?.currentPage);
     assertUnmapped(channels, branch, matches[0]?.id);
+    return matches[0]?.id ?? null;
   } catch (error) {
     if (phase === 'before') throw error;
     throw new Error(
@@ -196,92 +210,14 @@ export function requireIsolation(eas, branch, phase, list = readEasPages) {
 export function requireReadyDestination(eas, phase, list = readEasPages) {
   if (!['before', 'after'].includes(phase))
     throw new Error('Invalid Ready OTA phase.');
-  const branches = list(eas, 'branch:list', 50, (v) => v).filter(
-    (b) => b?.name === readyBranch,
-  );
-  if (branches.length !== 1 || typeof branches[0]?.id !== 'string') {
-    throw new Error('Cannot verify unique Ready OTA branch.');
-  }
+  const branches = list(eas, 'branch:list', 50, (v) => v);
+  inspectMainBranchInventory(branches, 'shared');
   const channels = list(eas, 'channel:list', 25, (v) => v?.currentPage);
-  if (!Array.isArray(channels))
-    throw new Error('Invalid EAS channel inventory.');
-  let previewChannels = 0;
-  for (const channel of channels) {
-    if (typeof channel?.name !== 'string')
-      throw new Error('Invalid EAS channel.');
-    const mapping = JSON.parse(channel.branchMapping);
-    if (mapping?.version !== 0 || !Array.isArray(mapping.data)) {
-      throw new Error('Unsupported EAS channel mapping.');
-    }
-    if (mapping.data.some((entry) => typeof entry?.branchId !== 'string')) {
-      throw new Error('Invalid EAS branch mapping identity.');
-    }
-    const linked = Array.isArray(channel.updateBranches)
-      ? channel.updateBranches
-      : [];
-    const mapsReady = mapping.data.some(
-      (entry) => entry.branchId === branches[0].id,
-    );
-    const linksReady = linked.some(
-      (entry) => entry?.id === branches[0].id || entry?.name === readyBranch,
-    );
-    if ((mapsReady || linksReady) && channel.name !== readyBranch) {
-      throw new Error('Ready OTA branch maps to an unauthorized channel.');
-    }
-    if (channel.name === readyBranch) {
-      previewChannels++;
-      if (
-        mapping.data.length !== 1 ||
-        !mapsReady ||
-        linked.some(
-          (entry) =>
-            entry?.id !== branches[0].id || entry?.name !== readyBranch,
-        )
-      ) {
-        throw new Error(
-          'Ready preview channel must map only to the approved branch.',
-        );
-      }
-    }
-  }
-  if (previewChannels !== 1) {
-    throw new Error(
-      'Ready preview channel must map only to the approved branch before publication.',
-    );
-  }
+  return requirePreviewChannels(branches, channels, true);
 }
 
-export function readEasPages(eas, command, limit, extract, env, cwd) {
-  const result = [];
-  for (let offset = 0; offset < 10_000; offset += limit) {
-    const raw = JSON.parse(
-      execFileSync(
-        eas,
-        [
-          command,
-          '--json',
-          '--non-interactive',
-          '--limit',
-          String(limit),
-          '--offset',
-          String(offset),
-        ],
-        {
-          cwd,
-          env,
-          encoding: 'utf8',
-          timeout: 60_000,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        },
-      ),
-    );
-    const page = extract(raw);
-    assert(Array.isArray(page), `Invalid EAS ${command} payload.`);
-    result.push(...page);
-    if (page.length < limit) return result;
-  }
-  throw new Error('EAS pagination exceeded bounded isolation check.');
-}
+// Keep the existing import used by the cloud worker.
+export { readEasPages };
 
 export function verifySourceTree(worktreeRoot, head, execute = execFileSync) {
   if (!sha.test(head)) throw new Error('Invalid OTA source SHA.');
@@ -573,12 +509,15 @@ export function formatOtaSummary(
     !sha.test(head) ||
     !sha.test(publisherHead ?? '') ||
     !Array.isArray(updates) ||
+    new Set(updates.map((u) => String(u?.id).toLowerCase())).size !==
+      updates.length ||
     updates
       .map((u) => u?.platform)
       .sort()
       .join(',') !== required.join(',') ||
     updates.some(
       (u) =>
+        u.isRollBackToEmbedded === true ||
         u.branch !== branch ||
         u.gitCommitHash !== publisherHead ||
         u.runtimeVersion !== runtime ||
@@ -650,7 +589,11 @@ export function verifyPublishedOta(receipt, readback, message) {
     !Array.isArray(receipt) ||
     !Array.isArray(readback) ||
     readback.length !== receipt.length ||
-    readback.some((update) => update?.message !== message)
+    receipt.some((u) => u?.message !== undefined && u.message !== message) ||
+    readback.some(
+      (update) =>
+        update?.message !== message || update.isRollBackToEmbedded === true,
+    )
   ) {
     throw new Error('Expo published-update readback is missing or mismatched.');
   }
@@ -675,6 +618,208 @@ function ghApi(endpoint) {
       timeout: 30_000,
     }),
   );
+}
+
+export async function publishOta(args, dependencies = {}) {
+  const {
+    currentMain = requireCurrentMain,
+    admit = selectOtaPreview,
+    api = ghApi,
+    verifyBundle = requireOtaBundle,
+    authenticate = requireUpdateEnvironment,
+    authenticateCard = requireHostedProject,
+    readPages = readEasPages,
+    execute = execFileSync,
+    spawn = spawnSync,
+    fileExists = existsSync,
+    token = process.env.EXPO_TOKEN,
+    delivery,
+    emit = (summary) => {
+      if (process.env.GITHUB_STEP_SUMMARY)
+        appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
+      else console.log(summary);
+    },
+  } = dependencies;
+  const publisherHead = currentMain();
+  const [
+    operation,
+    inputDir,
+    prNumber,
+    expectedHead,
+    expectedBase,
+    platform = 'all',
+  ] = args;
+  const admittedDelivery = requireDeliveryContext(delivery);
+  const project = admittedDelivery.primary;
+  const { head, base } = admit(
+    prNumber,
+    operation,
+    api,
+    expectedHead,
+    expectedBase,
+    publisherHead,
+  );
+  const source = verifyBundle(
+    inputDir,
+    prNumber,
+    head,
+    base,
+    operation,
+    platform,
+    project,
+  );
+  const eas = resolve(root, '.github/preview-eas-cli/node_modules/.bin/eas');
+  if (!fileExists(eas)) {
+    throw new Error('Install .github/preview-eas-cli first.');
+  }
+  const easEnv = cleanEnvironment({
+    ...project,
+    TNYX_APP_VARIANT: 'preview',
+    ...(token ? { EXPO_TOKEN: token } : {}),
+  });
+  if (!token) throw new Error('Expo token unavailable in trusted publisher.');
+  await authenticate(project, token);
+  const branch = otaBranch(operation, prNumber);
+  const listFn = (bin, cmd, limit, extract) =>
+    readPages(bin, cmd, limit, extract, easEnv, resolve(root, 'apps/mobile'));
+  if (admittedDelivery.mode === 'dedicated')
+    await authenticateCard(admittedDelivery.card, token);
+  const inventory = () => {
+    const branches = listFn(eas, 'branch:list', 50, (v) => v);
+    // OTA inspects the primary project, even when the Card has moved.
+    const main = inspectMainBranchInventory(branches, 'shared');
+    const channels = listFn(eas, 'channel:list', 25, (v) => v?.currentPage);
+    const ready = requirePreviewChannels(
+      branches,
+      channels,
+      operation === 'publish_update',
+    );
+    const target = branches.find((item) => item.name === branch);
+    if (!main) return { branches, target, ready, main: null };
+    const rows = inspectMainProvenance(main, {
+      head: publisherHead,
+      runtimeVersion: source.runtimeVersion,
+      requireHead: false,
+      execute,
+      read: (args) =>
+        readEasJson(eas, args, easEnv, resolve(root, 'apps/mobile'), execute),
+    });
+    return {
+      branches,
+      target,
+      ready,
+      main: {
+        id: main.id,
+        name: main.name,
+        updates: rows.map((u) => u.id),
+        group: rows[0].group,
+        head: rows[0].gitCommitHash,
+      },
+    };
+  };
+  const before = inventory();
+  // Inventory calls can take time: recheck both refs before publication.
+  if (currentMain() !== publisherHead)
+    throw new Error('Publisher main changed.');
+  admit(prNumber, operation, api, head, base, publisherHead);
+  const message = `TNYX ${operation === 'publish_update' ? 'Ready' : 'Draft'} PR #${prNumber} ${head}`;
+  const result = spawn(
+    eas,
+    [
+      'update',
+      '--branch',
+      branch,
+      '--platform',
+      platform,
+      '--skip-bundler',
+      '--input-dir',
+      inputDir,
+      '--environment',
+      'preview',
+      '--json',
+      '--non-interactive',
+      '--message',
+      message,
+    ],
+    {
+      cwd: resolve(root, 'apps/mobile'),
+      env: easEnv,
+      encoding: 'utf8',
+      timeout: 300_000,
+    },
+  );
+  requirePublicationExit(result, branch);
+  let updates, summary, after;
+  try {
+    after = inventory();
+    requireStableBranches(before.branches, after.branches, branch);
+    if (after.ready !== before.ready)
+      throw Error('Ready mapping changed during OTA publication.');
+    assert.deepEqual(
+      after.main,
+      before.main,
+      'Main changed during OTA publication.',
+    );
+    updates = JSON.parse(result.stdout || '[]');
+    summary = formatOtaSummary(
+      updates,
+      prNumber,
+      head,
+      platform,
+      source.runtimeVersion,
+      publisherHead,
+      operation,
+    );
+    const latest = latestBranchUpdates(
+      after.target,
+      updates.map((u) => u.platform),
+      source.runtimeVersion,
+    );
+    requireNewUpdateGroup(before.branches, latest);
+    if (
+      latest.some(
+        (u, i) =>
+          u.id !== updates[i].id ||
+          u.group !== updates[i].group ||
+          (u.message !== undefined && u.message !== message) ||
+          u.gitCommitHash !== publisherHead,
+      )
+    )
+      throw Error('OTA branch differs from the reported group.');
+    const readback = readEasJson(
+      eas,
+      ['update:view', updates[0].group, '--json'],
+      easEnv,
+      resolve(root, 'apps/mobile'),
+      execute,
+    );
+    verifyPublishedOta(updates, readback, message);
+    await authenticate(project, token);
+    if (currentMain() !== publisherHead)
+      throw new Error('Publisher main changed.');
+    admit(prNumber, operation, api, head, base, publisherHead);
+  } catch {
+    throw Error(
+      `OTA publication outcome not verified. Inspect ${branch} before retrying.`,
+    );
+  }
+  emit(summary);
+  return {
+    summary,
+    updates,
+    branch,
+    branchId: after.target.id,
+    head,
+    base,
+    publisherHead,
+  };
+}
+
+export function publishOtaCommand(args, env, dependencies) {
+  return publishOta(args, {
+    ...dependencies,
+    delivery: requireAdmittedDelivery(env),
+  });
 }
 
 if (
@@ -723,143 +868,14 @@ if (
         platform,
       );
     } else if (command === 'publish') {
-      const publisherHead = requireCurrentMain();
-      const [
-        operation,
-        inputDir,
-        prNumber,
-        expectedHead,
-        expectedBase,
-        platform = 'all',
-      ] = args;
-      const project = requireRuntimeProject();
-      const { head, base } = selectOtaPreview(
-        prNumber,
-        operation,
-        ghApi,
-        expectedHead,
-        expectedBase,
-        publisherHead,
-      );
-      const source = requireOtaBundle(
-        inputDir,
-        prNumber,
-        head,
-        base,
-        operation,
-        platform,
-        project,
-      );
-      const eas = resolve(
-        root,
-        '.github/preview-eas-cli/node_modules/.bin/eas',
-      );
-      if (!existsSync(eas)) {
-        throw new Error('Install .github/preview-eas-cli first.');
-      }
-      const easEnv = cleanEnvironment({
-        ...project,
-        TNYX_APP_VARIANT: 'preview',
-        ...(process.env.EXPO_TOKEN
-          ? { EXPO_TOKEN: process.env.EXPO_TOKEN }
-          : {}),
-      });
-      if (!process.env.EXPO_TOKEN)
-        throw new Error('Expo token unavailable in trusted publisher.');
-      await requireHostedProject(project, process.env.EXPO_TOKEN);
-      const branch = otaBranch(operation, prNumber);
-      const listFn = (bin, cmd, limit, extract) =>
-        readEasPages(
-          bin,
-          cmd,
-          limit,
-          extract,
-          easEnv,
-          resolve(root, 'apps/mobile'),
-        );
-      if (operation === 'publish_draft_update')
-        requireIsolation(eas, branch, 'before', listFn);
-      else requireReadyDestination(eas, 'before', listFn);
-      const dedicated = cardProject(process.env);
-      if (dedicated)
-        await requireHostedProject(dedicated, process.env.EXPO_TOKEN);
-      requireManualCardCompatibility(
-        listFn(eas, 'branch:list', 50, (v) => v),
-        Boolean(dedicated),
-      );
-      // Inventory calls can take time: recheck both refs before publication.
-      if (requireCurrentMain() !== publisherHead)
-        throw new Error('Publisher main changed.');
-      selectOtaPreview(prNumber, operation, ghApi, head, base, publisherHead);
-      const message = `TNYX ${operation === 'publish_update' ? 'Ready' : 'Draft'} PR #${prNumber} ${head}`;
-      const result = spawnSync(
-        eas,
-        [
-          'update',
-          '--branch',
-          branch,
-          '--platform',
-          platform,
-          '--skip-bundler',
-          '--input-dir',
-          inputDir,
-          '--environment',
-          'preview',
-          '--json',
-          '--non-interactive',
-          '--message',
-          message,
-        ],
-        {
-          cwd: resolve(root, 'apps/mobile'),
-          env: easEnv,
-          encoding: 'utf8',
-          timeout: 300_000,
-        },
-      );
-      requirePublicationExit(result, branch);
-      if (operation === 'publish_draft_update')
-        requireIsolation(eas, branch, 'after', listFn);
-      else requireReadyDestination(eas, 'after', listFn);
-      requireManualCardCompatibility(
-        listFn(eas, 'branch:list', 50, (v) => v),
-        Boolean(dedicated),
-      );
-      requireCurrentMain();
-      selectOtaPreview(prNumber, operation, ghApi, head, base, publisherHead);
-      const updates = JSON.parse(result.stdout || '[]');
-      const summary = formatOtaSummary(
-        updates,
-        prNumber,
-        head,
-        platform,
-        source.runtimeVersion,
-        publisherHead,
-        operation,
-      );
-      const readback = JSON.parse(
-        execFileSync(eas, ['update:view', updates[0].group, '--json'], {
-          cwd: resolve(root, 'apps/mobile'),
-          env: easEnv,
-          encoding: 'utf8',
-          timeout: 60_000,
-          stdio: ['ignore', 'pipe', 'pipe'],
-        }),
-      );
-      verifyPublishedOta(updates, readback, message);
-      await requireHostedProject(project, process.env.EXPO_TOKEN);
-      if (process.env.GITHUB_STEP_SUMMARY) {
-        appendFileSync(process.env.GITHUB_STEP_SUMMARY, summary);
-      } else {
-        console.log(summary);
-      }
+      await publishOtaCommand(args, process.env);
     } else {
       throw new Error(
         'Use select, prepare, or publish with an approved OTA operation.',
       );
     }
   } catch (error) {
-    console.error(`Draft OTA: ${error.message}`);
+    console.error(`OTA: ${error.message}`);
     process.exitCode = 1;
   }
 }
